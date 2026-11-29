@@ -256,6 +256,41 @@ class QueryRequest(BaseModel):
     mode: str = Field(default="hybrid")
 
 
+class IngestDocumentRequest(BaseModel):
+    doc_id: str = Field(..., min_length=2)
+    title: str = Field(..., min_length=2)
+    content: str = Field(..., min_length=10)
+    allowed_roles: list[str] = Field(default_factory=lambda: ["public"])
+
+
+def chunk_text(text: str, chunk_size: int = 240, overlap: int = 40) -> list[str]:
+    """Split messy cleaned text into overlapping chunks preserving word boundaries."""
+    cleaned = clean_messy_text(text)
+    if len(cleaned) <= chunk_size:
+        return [cleaned] if cleaned else []
+    words = cleaned.split()
+    chunks: list[str] = []
+    cur: list[str] = []
+    cur_len = 0
+    for w in words:
+        if cur and cur_len + len(w) + 1 > chunk_size:
+            chunks.append(" ".join(cur))
+            tail: list[str] = []
+            tail_len = 0
+            for prev in reversed(cur):
+                if tail_len + len(prev) + 1 > overlap:
+                    break
+                tail.insert(0, prev)
+                tail_len += len(prev) + 1
+            cur = tail
+            cur_len = sum(len(x) for x in cur) + max(0, len(cur) - 1)
+        cur.append(w)
+        cur_len += len(w) + (1 if len(cur) > 1 else 0)
+    if cur:
+        chunks.append(" ".join(cur))
+    return chunks
+
+
 def evaluate_golden_dataset(
     index: HybridRAGIndex,
     dataset_path: Path,
@@ -322,6 +357,26 @@ def create_rag_app(chunks: Iterable[DocumentChunk] | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/stats")
+    def stats() -> dict[str, int]:
+        return {"chunks": len(index.chunks)}
+
+    @app.post("/ingest")
+    def ingest_doc(req: IngestDocumentRequest) -> dict[str, object]:
+        parts = chunk_text(req.content)
+        new_chunks = [
+            DocumentChunk(
+                chunk_id=f"{req.doc_id}#{len(index.chunks) + i}",
+                doc_id=req.doc_id,
+                title=req.title,
+                text=part,
+                allowed_roles=tuple(req.allowed_roles),
+            )
+            for i, part in enumerate(parts)
+        ]
+        index.__init__(index.chunks + new_chunks)
+        return {"ingested_chunks": len(new_chunks), "total_chunks": len(index.chunks)}
+
     @app.get("/evaluate")
     def evaluate_rag(k: int = 1) -> dict[str, dict[str, float]]:
         return {
@@ -360,7 +415,7 @@ def create_rag_app(chunks: Iterable[DocumentChunk] | None = None) -> FastAPI:
       <button onclick="runQuery()" style="padding:10px 16px;border:none;border-radius:8px;background:#38bdf8;color:#082f49;font-weight:700;cursor:pointer;">Ask RAG</button>
       <button onclick="runEval()" style="padding:10px 16px;border:1px solid #475569;border-radius:8px;background:#1e293b;color:#f8fafc;cursor:pointer;">Run Golden Eval</button>
     </div>
-    <pre id="out" style="background:#020617;padding:14px;border-radius:8px;overflow:auto;font-size:13px;">Click "Ask RAG" or "Run Golden Eval"...</pre>
+    <pre id="out" style="background:#020617;padding:14px;border-radius:8px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:13px;">Click "Ask RAG" or "Run Golden Eval"...</pre>
   </section>
 </main>
 <script>

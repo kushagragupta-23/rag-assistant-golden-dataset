@@ -36,3 +36,18 @@ def test_rag_api_endpoint() -> None:
     resp = client.post("/query", json={"query": "ERR-QD-408", "role": "engineering"})
     assert resp.status_code == 200
     assert "ERR-QD-408" in resp.json()["answer"]
+
+    ingest_resp = client.post(
+        "/ingest",
+        json={
+            "doc_id": "sec-policy",
+            "title": "Security Rotation Policy",
+            "content": "Always rotate API keys every 90 days using KMS-ROT-90.",
+            "allowed_roles": ["engineering"],
+        },
+    )
+    assert ingest_resp.status_code == 200
+    assert ingest_resp.json()["ingested_chunks"] == 1
+    assert client.get("/stats").json()["chunks"] >= 11
+    assert client.post("/query", json={"query": "KMS-ROT-90", "role": "public"}).json()["citations"] == []
+    assert "KMS-ROT-90" in client.post("/query", json={"query": "KMS-ROT-90", "role": "engineering"}).json()["answer"]
