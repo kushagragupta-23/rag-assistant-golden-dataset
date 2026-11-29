@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
+import time
+import urllib.error
+import urllib.request
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -220,15 +224,46 @@ class HybridRAGIndex:
         ranked = sorted(rrf_scores.items(), key=lambda item: item[1], reverse=True)
         return [(self.chunks[idx], score) for idx, score in ranked[:top_k]]
 
+    def _synthesize_with_llm(self, query: str, hits: list[tuple[DocumentChunk, float]]) -> str | None:
+        """Optionally synthesize grounded answer via open-source Ollama/vLLM OpenAI-compatible API."""
+        if os.getenv("LLM_MODE", "deterministic_fallback").lower() != "live":
+            return None
+        base_url = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
+        model = os.getenv("LLM_MODEL", "qwen2.5:7b-instruct")
+        context = "\n".join(f"[{c.chunk_id}] {c.text}" for c, _ in hits)
+        payload = json.dumps({
+            "model": model,
+            "temperature": 0.0,
+            "messages": [
+                {"role": "system", "content": "Answer strictly from context and cite [chunk_id]."},
+                {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {query}"},
+            ],
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}/chat/completions",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return str(data["choices"][0]["message"]["content"]).strip()
+        except (urllib.error.URLError, KeyError, IndexError, ValueError):
+            return None
+
     def answer(self, query: str, role: str = "public", top_k: int = 3, mode: str = "hybrid") -> dict[str, object]:
         """Return grounded answer with exact citations enforcing RBAC."""
+        t0 = time.perf_counter()
         hits = self.search(query=query, role=role, top_k=top_k, mode=mode)
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         if not hits or hits[0][1] <= 0.0:
             return {
                 "answer": "No authorized documents found for this query and role.",
                 "citations": [],
                 "role": role,
                 "mode": mode,
+                "latency_ms": latency_ms,
             }
         top_chunk = hits[0][0]
         citations = [
@@ -241,11 +276,13 @@ class HybridRAGIndex:
             }
             for chunk, score in hits
         ]
+        llm_answer = self._synthesize_with_llm(query, hits)
         return {
-            "answer": f"{top_chunk.text} [{top_chunk.chunk_id}]",
+            "answer": llm_answer or f"{top_chunk.text} [{top_chunk.chunk_id}]",
             "citations": citations,
             "role": role,
             "mode": mode,
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 3),
         }
 
 

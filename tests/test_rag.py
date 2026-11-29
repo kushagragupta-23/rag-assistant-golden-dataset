@@ -36,6 +36,7 @@ def test_rag_api_endpoint() -> None:
     resp = client.post("/query", json={"query": "ERR-QD-408", "role": "engineering"})
     assert resp.status_code == 200
     assert "ERR-QD-408" in resp.json()["answer"]
+    assert resp.json()["latency_ms"] >= 0.0
 
     ingest_resp = client.post(
         "/ingest",
