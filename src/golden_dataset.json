@@ -1,0 +1,58 @@
+[
+  {
+    "id": "q1",
+    "question": "How should the ingestion worker handle ERR-QD-408 in Qdrant?",
+    "role": "engineering",
+    "expected_chunk_ids": ["eng-runbook#0"],
+    "expected_keyword": "ERR-QD-408"
+  },
+  {
+    "id": "q2",
+    "question": "What is the maximum refund amount an automated agent can issue without manager approval?",
+    "role": "public",
+    "expected_chunk_ids": ["refund-policy#0"],
+    "expected_keyword": "$50"
+  },
+  {
+    "id": "q3",
+    "question": "Which quarterly close code requires dual CFO sign-off for Q4 vendor accruals?",
+    "role": "finance",
+    "expected_chunk_ids": ["fin-close#0"],
+    "expected_keyword": "FIN-Q4-ACC-99"
+  },
+  {
+    "id": "q4",
+    "question": "How many days after delivery can customers request a hardware return?",
+    "role": "public",
+    "expected_chunk_ids": ["refund-policy#1"],
+    "expected_keyword": "30 days"
+  },
+  {
+    "id": "q5",
+    "question": "Which PostgreSQL index type should be created for pgvector 1536-dim embeddings?",
+    "role": "engineering",
+    "expected_chunk_ids": ["eng-runbook#1"],
+    "expected_keyword": "HNSW"
+  },
+  {
+    "id": "q6",
+    "question": "What is the invoice variance tolerance threshold before triggering audit hold?",
+    "role": "finance",
+    "expected_chunk_ids": ["fin-close#1"],
+    "expected_keyword": "1.5%"
+  },
+  {
+    "id": "q7",
+    "question": "What SLA response time applies to Enterprise Priority-1 incidents?",
+    "role": "public",
+    "expected_chunk_ids": ["sla-guide#0"],
+    "expected_keyword": "15 minutes"
+  },
+  {
+    "id": "q8",
+    "question": "What procedure runs ROTATE-CHK-2026 for Redis in production?",
+    "role": "engineering",
+    "expected_chunk_ids": ["eng-runbook#2"],
+    "expected_keyword": "ROTATE-CHK-2026"
+  }
+]

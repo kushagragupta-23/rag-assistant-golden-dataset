@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rag-assistant-golden-dataset"
+version = "0.1.0"
+description = "Open-source Hybrid RAG Assistant with Pre-Retrieval RBAC and Golden Dataset Recall@k Evaluation"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "Kushagra Gupta" }]
+dependencies = ["fastapi>=0.115.0", "uvicorn>=0.34.0", "pydantic>=2.10.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0", "httpx>=0.28.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
