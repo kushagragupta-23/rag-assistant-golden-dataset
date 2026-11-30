@@ -213,3 +213,15 @@ If you are demonstrating this project in an engineering interview, follow this e
 ## 📄 License
 
 MIT © [Kushagra Gupta](https://github.com/kushagragupta-23)
+
+## Open-source portfolio data
+
+Part of Kushagra Gupta's six-repo AI engineering portfolio. Real-world open-source reference data lives at [kushagragupta1998/ai-portfolio-open-data](https://huggingface.co/datasets/kushagragupta1998/ai-portfolio-open-data), sourced from permissive upstream datasets including invoice extraction (CC-BY-4.0), customer-support tickets (MIT), and rag-mini-wikipedia (CC-BY-3.0).
+
+### Sibling projects
+- [Rag Assistant Golden Dataset](https://github.com/kushagragupta-23/rag-assistant-golden-dataset)
+- [Guardrailed Support Agent](https://github.com/kushagragupta-23/guardrailed-support-agent)
+- [Ai Automation Triage Workflow](https://github.com/kushagragupta-23/ai-automation-triage-workflow)
+- [Document Extraction Pipeline](https://github.com/kushagragupta-23/document-extraction-pipeline)
+- [Llm Eval Monitoring Dashboard](https://github.com/kushagragupta-23/llm-eval-monitoring-dashboard)
+- [Mcp Safari Device Agent](https://github.com/kushagragupta-23/mcp-safari-device-agent)
