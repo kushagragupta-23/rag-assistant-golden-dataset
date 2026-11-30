@@ -19,7 +19,7 @@ pinned: false
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg?style=for-the-badge)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3b82f6.svg?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Tests Passing](https://img.shields.io/badge/Tests-2%2F2%20Passing-brightgreen.svg?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Tests Passing](https://img.shields.io/badge/Tests-6%2F6%20Passing-brightgreen.svg?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 [![HF Spaces](https://img.shields.io/badge/🤗%20Live%20Demo-HF%20Spaces-FFD21E.svg?style=for-the-badge)](https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset)
 [![Mistral-7B](https://img.shields.io/badge/LLM-Mistral--7B%20Instruct-blueviolet.svg?style=for-the-badge)](https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.3)
 
