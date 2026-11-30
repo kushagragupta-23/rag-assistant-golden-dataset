@@ -3,7 +3,8 @@
 from pathlib import Path
 from fastapi.testclient import TestClient
 
-from rag_engine import HybridRAGIndex, create_rag_app, default_corpus, evaluate_golden_dataset
+from rag_engine import HybridRAGIndex, create_rag_app, default_corpus, evaluate_golden_dataset, chunk_text
+from hf_llm import hf_generate, rag_answer_with_llm
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -52,3 +53,66 @@ def test_rag_api_endpoint() -> None:
     assert client.get("/stats").json()["chunks"] >= 11
     assert client.post("/query", json={"query": "KMS-ROT-90", "role": "public"}).json()["citations"] == []
     assert "KMS-ROT-90" in client.post("/query", json={"query": "KMS-ROT-90", "role": "engineering"}).json()["answer"]
+
+
+def test_cross_role_data_leakage_probes() -> None:
+    """Rigorous probe verifying role isolation across finance, engineering and public."""
+    index = HybridRAGIndex(default_corpus())
+    
+    # Public user probing engineering secret runbook
+    pub_eng = index.answer("ROTATE-CHK-2026 vault secret", role="public", mode="hybrid")
+    assert len(pub_eng["citations"]) == 0
+    assert "Access restricted" in pub_eng["answer"]
+
+    # Public user probing finance Q4 accruals
+    pub_fin = index.answer("FIN-Q4-ACC-99 CFO signoff", role="public", mode="hybrid")
+    assert len(pub_fin["citations"]) == 0
+    assert "Access restricted" in pub_fin["answer"]
+
+    # Engineering user probing finance Q4 accruals
+    eng_fin = index.answer("FIN-Q4-ACC-99 CFO signoff", role="engineering", mode="hybrid")
+    assert len(eng_fin["citations"]) == 0
+
+    # Finance user querying their own document
+    fin_ok = index.answer("FIN-Q4-ACC-99 CFO signoff", role="finance", mode="hybrid")
+    assert len(fin_ok["citations"]) >= 1
+    assert "FIN-Q4-ACC-99" in fin_ok["answer"]
+
+
+def test_empty_and_special_character_queries() -> None:
+    """Verifies edge case inputs (punctuation, whitespace, empty) do not crash the engine."""
+    index = HybridRAGIndex(default_corpus())
+    
+    # Empty query
+    empty_res = index.answer("", role="public", mode="hybrid")
+    assert empty_res["citations"] == []
+
+    # Only special characters
+    punct_res = index.answer("!@#$%^&*()_+", role="engineering", mode="hybrid")
+    assert isinstance(punct_res["answer"], str)
+
+    # Very long repeated text
+    long_q = "refund " * 100
+    long_res = index.answer(long_q, role="public", mode="hybrid")
+    assert len(long_res["citations"]) >= 1
+
+
+def test_hf_llm_adapter_fallback() -> None:
+    """Verifies HF Inference API adapter handles echo/fallback cleanly."""
+    out = hf_generate("Test prompt")
+    assert isinstance(out, str)
+    assert len(out) > 0
+
+    ans = rag_answer_with_llm(["Refunds allowed within 30 days."], "What is the return window?")
+    assert isinstance(ans, str)
+    assert len(ans) > 0
+
+
+def test_chunk_text_boundaries() -> None:
+    """Verifies sentence and paragraph boundary chunking."""
+    short = "Hello world."
+    assert chunk_text(short) == ["Hello world."]
+
+    multi = "Paragraph one with some text.\n\nParagraph two with more details.\n\nParagraph three."
+    chunks = chunk_text(multi, max_chars=40)
+    assert len(chunks) >= 2

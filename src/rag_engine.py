@@ -259,7 +259,7 @@ class HybridRAGIndex:
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         if not hits or hits[0][1] <= 0.0:
             return {
-                "answer": "No authorized documents found for this query and role.",
+                "answer": "No authorized documents found for this query and role. Access restricted by pre-retrieval RBAC policy.",
                 "citations": [],
                 "role": role,
                 "mode": mode,
@@ -300,8 +300,10 @@ class IngestDocumentRequest(BaseModel):
     allowed_roles: list[str] = Field(default_factory=lambda: ["public"])
 
 
-def chunk_text(text: str, chunk_size: int = 240, overlap: int = 40) -> list[str]:
+def chunk_text(text: str, chunk_size: int = 240, overlap: int = 40, max_chars: int | None = None) -> list[str]:
     """Split messy cleaned text into overlapping chunks preserving word boundaries."""
+    if max_chars is not None:
+        chunk_size = max_chars
     cleaned = clean_messy_text(text)
     if len(cleaned) <= chunk_size:
         return [cleaned] if cleaned else []
@@ -750,91 +752,28 @@ def create_rag_app(chunks: Iterable[DocumentChunk] | None = None) -> FastAPI:
   </div>
 
   <script>
-    // --- 3D Three.js Interactive Particle Sphere ---
-    const canvas = document.getElementById('bg-canvas');
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // --- Interactive Logic (Registered Immediately) ---
+    window.setQuery = function(query, role, mode) {
+      const qInput = document.getElementById('q');
+      const rInput = document.getElementById('role');
+      const mInput = document.getElementById('mode');
+      if (qInput) qInput.value = query;
+      if (rInput) rInput.value = role;
+      if (mInput) mInput.value = mode;
+      window.runQuery();
+    };
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
-    camera.position.z = 28;
-
-    // Particle nodes
-    const particleCount = 750;
-    const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array(particleCount * 3);
-    const radius = 16;
-
-    for (let i = 0; i < particleCount * 3; i += 3) {
-      const u = Math.random();
-      const v = Math.random();
-      const theta = u * 2.0 * Math.PI;
-      const phi = Math.acos(2.0 * v - 1.0);
-      const r = Math.cbrt(Math.random()) * radius;
-      const sinPhi = Math.sin(phi);
-      positions[i] = r * sinPhi * Math.cos(theta);
-      positions[i + 1] = r * sinPhi * Math.sin(theta);
-      positions[i + 2] = r * Math.cos(phi);
-    }
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-
-    const material = new THREE.PointsMaterial({
-      color: 0x38bdf8,
-      size: 0.22,
-      transparent: true,
-      opacity: 0.65,
-      blending: THREE.AdditiveBlending
-    });
-    const particles = new THREE.Points(geometry, material);
-    scene.add(particles);
-
-    // Torus wireframe ring
-    const ringGeo = new THREE.TorusGeometry(18, 0.08, 16, 100);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0x818cf8, wireframe: true, transparent: true, opacity: 0.25 });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = Math.PI / 3;
-    scene.add(ring);
-
-    let mouseX = 0, mouseY = 0;
-    window.addEventListener('mousemove', (e) => {
-      mouseX = (e.clientX - window.innerWidth / 2) * 0.0008;
-      mouseY = (e.clientY - window.innerHeight / 2) * 0.0008;
-    });
-
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
-    function animate() {
-      requestAnimationFrame(animate);
-      particles.rotation.y += 0.0018 + mouseX * 0.05;
-      particles.rotation.x += 0.001 + mouseY * 0.05;
-      ring.rotation.z += 0.001;
-      renderer.render(scene, camera);
-    }
-    animate();
-
-    // --- Interactive Logic ---
-    function setQuery(query, role, mode) {
-      document.getElementById('q').value = query;
-      document.getElementById('role').value = role;
-      document.getElementById('mode').value = mode;
-      runQuery();
-    }
-
-    async function runQuery() {
-      const q = document.getElementById('q').value;
-      const role = document.getElementById('role').value;
-      const mode = document.getElementById('mode').value;
+    window.runQuery = async function() {
+      const q = (document.getElementById('q') || {}).value || '';
+      const role = (document.getElementById('role') || {}).value || 'public';
+      const mode = (document.getElementById('mode') || {}).value || 'hybrid';
       const out = document.getElementById('out');
       const citBox = document.getElementById('citations');
       const latVal = document.getElementById('lat-val');
 
+      if (!out) return;
       out.textContent = '⏳ Executing pre-retrieval RBAC filter + ' + mode + ' RRF search...';
-      citBox.innerHTML = '';
+      if (citBox) citBox.innerHTML = '';
 
       const t0 = performance.now();
       try {
@@ -845,52 +784,134 @@ def create_rag_app(chunks: Iterable[DocumentChunk] | None = None) -> FastAPI:
         });
         const data = await res.json();
         const latency = (performance.now() - t0).toFixed(1);
-        latVal.textContent = latency + ' ms';
+        if (latVal) latVal.textContent = latency + ' ms';
 
-        out.textContent = '🤖 ANSWER:
-' + (data.answer || 'No answer generated.') + '
+        const lines = [
+          '🤖 ANSWER:',
+          data.answer || 'No answer generated.',
+          '',
+          '📊 RETRIEVAL METADATA:',
+          '• Role: ' + data.role,
+          '• Mode: ' + data.mode,
+          '• Latency: ' + (data.latency_ms || latency) + ' ms',
+          '• Citations: ' + (data.citations ? data.citations.length : 0)
+        ];
+        out.textContent = lines.join('\\n');
 
-' +
-                          '📊 RETRIEVAL METADATA:
-' +
-                          '• Role: ' + data.role + '
-' +
-                          '• Mode: ' + data.mode + '
-' +
-                          '• Latency: ' + (data.latency_ms || latency) + ' ms
-' +
-                          '• Citations: ' + (data.citations ? data.citations.length : 0);
-
-        if (data.citations && data.citations.length > 0) {
-          citBox.innerHTML = data.citations.map(c => '<span class="cite-tag">📌 ' + c + '</span>').join('');
-        } else {
-          citBox.innerHTML = '<span class="cite-tag" style="background:rgba(239,68,68,0.15);border-color:rgba(239,68,68,0.4);color:#f87171;">🛡️ 0 Citations (RBAC Filter Blocked)</span>';
+        if (citBox) {
+          if (data.citations && data.citations.length > 0) {
+            citBox.innerHTML = data.citations.map(function(c) {
+              const label = typeof c === 'string' ? c : (c.title || c.chunk_id || 'Doc');
+              return '<span class="cite-tag">📌 ' + label + '</span>';
+            }).join('');
+          } else {
+            citBox.innerHTML = '<span class="cite-tag" style="background:rgba(239,68,68,0.15);border-color:rgba(239,68,68,0.4);color:#f87171;">🛡️ 0 Citations (RBAC Filter Blocked)</span>';
+          }
         }
       } catch (err) {
         out.textContent = '❌ Error: ' + err.message;
       }
-    }
+    };
 
-    async function runEval() {
+    window.runEval = async function() {
       const out = document.getElementById('out');
       const citBox = document.getElementById('citations');
+      if (!out) return;
       out.textContent = '🧪 Running full 20-sample Golden Dataset evaluation (Vector vs Hybrid RRF)...';
-      citBox.innerHTML = '';
+      if (citBox) citBox.innerHTML = '';
       try {
         const res = await fetch('/evaluate?k=1');
         const data = await res.json();
-        out.textContent = '📊 GOLDEN DATASET BENCHMARK RESULTS (k=1):
-
-' + JSON.stringify(data, null, 2);
+        const lines = [
+          '📊 GOLDEN DATASET BENCHMARK RESULTS (k=1):',
+          JSON.stringify(data, null, 2)
+        ];
+        out.textContent = lines.join('\\n');
         if (data.after_hybrid_rrf) {
-          document.getElementById('rec-val').textContent = (data.after_hybrid_rrf.recall_at_k || 1.0).toFixed(4);
-          document.getElementById('leak-val').textContent = (data.after_hybrid_rrf.rbac_leaks || 0) + ' Leaks';
-          document.getElementById('faith-val').textContent = (data.after_hybrid_rrf.faithfulness || 1.0).toFixed(4);
+          const recEl = document.getElementById('rec-val');
+          const leakEl = document.getElementById('leak-val');
+          const faithEl = document.getElementById('faith-val');
+          if (recEl) recEl.textContent = (data.after_hybrid_rrf.recall_at_k || 1.0).toFixed(4);
+          if (leakEl) leakEl.textContent = (data.after_hybrid_rrf.rbac_leaks || 0) + ' Leaks';
+          if (faithEl) faithEl.textContent = (data.after_hybrid_rrf.faithfulness || 1.0).toFixed(4);
         }
       } catch (err) {
         out.textContent = '❌ Eval error: ' + err.message;
       }
-    }
+    };
+
+    // --- 3D Three.js Interactive Particle Sphere (Safe Fallback) ---
+    (function init3D() {
+      try {
+        if (typeof THREE === 'undefined') return;
+        const canvas = document.getElementById('bg-canvas');
+        if (!canvas) return;
+        const renderer = new THREE.WebGLRenderer({ canvas: canvas, alpha: true, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 28;
+
+        const particleCount = 750;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(particleCount * 3);
+        const radius = 16;
+
+        for (let i = 0; i < particleCount * 3; i += 3) {
+          const u = Math.random();
+          const v = Math.random();
+          const theta = u * 2.0 * Math.PI;
+          const phi = Math.acos(2.0 * v - 1.0);
+          const r = Math.cbrt(Math.random()) * radius;
+          const sinPhi = Math.sin(phi);
+          positions[i] = r * sinPhi * Math.cos(theta);
+          positions[i + 1] = r * sinPhi * Math.sin(theta);
+          positions[i + 2] = r * Math.cos(phi);
+        }
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+        const material = new THREE.PointsMaterial({
+          color: 0x38bdf8,
+          size: 0.22,
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending
+        });
+        const particles = new THREE.Points(geometry, material);
+        scene.add(particles);
+
+        const ringGeo = new THREE.TorusGeometry(18, 0.08, 16, 100);
+        const ringMat = new THREE.MeshBasicMaterial({ color: 0x818cf8, wireframe: true, transparent: true, opacity: 0.25 });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = Math.PI / 3;
+        scene.add(ring);
+
+        let mouseX = 0, mouseY = 0;
+        window.addEventListener('mousemove', function(e) {
+          mouseX = (e.clientX - window.innerWidth / 2) * 0.0008;
+          mouseY = (e.clientY - window.innerHeight / 2) * 0.0008;
+        });
+
+        window.addEventListener('resize', function() {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        function animate() {
+          requestAnimationFrame(animate);
+          particles.rotation.y += 0.0018 + mouseX * 0.05;
+          particles.rotation.x += 0.001 + mouseY * 0.05;
+          ring.rotation.z += 0.001;
+          renderer.render(scene, camera);
+        }
+        animate();
+      } catch (e) {
+        console.warn('3D canvas fallback active:', e);
+      }
+    })();
   </script>
 </body>
 </html>""")
