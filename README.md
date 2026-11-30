@@ -28,7 +28,7 @@ pinned: false
 ### 🟢 [**▶ Try the Live Demo on Hugging Face Spaces**](https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset)
 > No setup needed — runs entirely in your browser. Ask questions, switch roles, and run the full golden dataset eval instantly.
 
-![Overview Banner](assets/overview-banner.png)
+![Updated UI console](assets/ui-console.png)
 
 </div>
 
@@ -165,7 +165,7 @@ rag-assistant-golden-dataset/
 
 | Interactive Web UI | Hybrid Query + Citations |
 |---|---|
-| ![UI](assets/ss-home.png) | ![Query](assets/ss-demo-run.png) |
+| ![UI](assets/ui-console.png) | ![Query](assets/ss-demo-run.png) |
 | **Golden Eval (Recall@1: 0.75→1.00)** | **OpenAPI Docs** |
 | ![Eval](assets/ss-benchmark.png) | ![Swagger](assets/ss-swagger-api.png) |
 
