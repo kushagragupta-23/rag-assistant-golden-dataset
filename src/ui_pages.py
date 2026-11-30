@@ -120,4 +120,5 @@ $('ask-btn').addEventListener('click', askRag); $('eval-btn').addEventListener('
         ],
         accent="#38bdf8",
         accent_2="#818cf8",
+        theme="rag",
     )

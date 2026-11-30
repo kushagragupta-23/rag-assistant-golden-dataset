@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import html
 
+from portfolio_theme import ABOUT_HTML, THEME_CSS, art_data_uri
+
 
 def render_page(
     *,
@@ -13,6 +15,8 @@ def render_page(
     steps: list[str] | None = None,
     accent: str = "#38bdf8",
     accent_2: str = "#8b5cf6",
+    theme: str = "console",
+    art: str = "",
 ) -> str:
     safe_title = html.escape(title)
     page = r"""<!doctype html>
@@ -24,7 +28,7 @@ def render_page(
 <title>__TITLE__</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&family=Sora:wght@500;600;700;800&family=Manrope:wght@500;600;700;800&family=Outfit:wght@500;600;700;800&family=IBM+Plex+Sans:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root {
   --bg: #05070c;
@@ -556,7 +560,7 @@ pre { margin: 0; padding: 16px; max-height: 420px; overflow: auto; border: 1px s
 }
 </style>
 </head>
-<body>
+<body data-theme="__THEME__">
 <div id="scroll-progress"></div>
 <canvas id="webgl" aria-hidden="true"></canvas>
 <div id="noise" aria-hidden="true"></div>
@@ -572,10 +576,11 @@ pre { margin: 0; padding: 16px; max-height: 420px; overflow: auto; border: 1px s
       <p class="subtitle">__DESCRIPTION__</p>
     </div>
     <div class="hero-side" aria-label="Execution pipeline">
-__PIPELINE_STEPS__
+__ART____PIPELINE_STEPS__
     </div>
   </section>
 __BODY__
+__ABOUT__
   <footer class="footer"><span>Kushagra Gupta · Open-source AI engineering portfolio</span><span><a href="/docs" target="_blank" rel="noreferrer">OpenAPI</a> · <a href="/health" target="_blank" rel="noreferrer">Health check</a></span></footer>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.149.0/three.min.js"></script>
@@ -741,6 +746,9 @@ __SCRIPT__
         f'      <div class="pipeline-step"><span class="step-index">{idx:02d}</span><span>{html.escape(step)}</span></div>'
         for idx, step in enumerate(pipeline_steps, start=1)
     )
+    page = page.replace("@media (prefers-reduced-motion", THEME_CSS + "@media (prefers-reduced-motion", 1)
+    art_uri = art or art_data_uri(theme, accent, accent_2)
+    art_html = f'<figure class="hero-art reveal"><img src="{html.escape(art_uri, quote=True)}" alt="Generative project artwork for {html.escape(title)}"></figure>\n'
     return (
         page.replace("__PIPELINE_STEPS__", steps_html)
         .replace("__TITLE__", safe_title)
@@ -748,6 +756,9 @@ __SCRIPT__
         .replace("__DESCRIPTION__", html.escape(description))
         .replace("__BODY__", body)
         .replace("__SCRIPT__", script)
+        .replace("__ABOUT__", ABOUT_HTML)
+        .replace("__ART__", art_html)
+        .replace("__THEME__", html.escape(theme, quote=True))
         .replace("__ACCENT2__", accent_2)
         .replace("__ACCENT__", accent)
     )
