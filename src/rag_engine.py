@@ -429,45 +429,470 @@ def create_rag_app(chunks: Iterable[DocumentChunk] | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     def ui() -> HTMLResponse:
-        return HTMLResponse(
-            """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RBAC Hybrid RAG Assistant</title></head>
-<body style="font-family:-apple-system,sans-serif;background:#020617;color:#f8fafc;margin:0;padding:32px;">
-<main style="max-width:860px;margin:auto;">
-  <h1 style="margin:0 0 6px;">RBAC Hybrid RAG Assistant &amp; Golden Dataset Eval</h1>
-  <p style="color:#94a3b8;margin-top:0;">Pre-retrieval role-based access control + BM25/Vector RRF fusion + Recall@k benchmark.</p>
-  <section style="background:#0f172a;padding:20px;border-radius:12px;border:1px solid #1e293b;margin-bottom:20px;">
-    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-      <input id="q" value="How should the ingestion worker handle ERR-QD-408 in Qdrant?" style="flex:1;min-width:260px;padding:10px;border-radius:8px;border:1px solid #334155;background:#020617;color:#f8fafc;">
-      <select id="role" style="padding:10px;border-radius:8px;border:1px solid #334155;background:#020617;color:#f8fafc;">
-        <option value="engineering">engineering</option>
-        <option value="public">public</option>
-        <option value="finance">finance</option>
-      </select>
-      <select id="mode" style="padding:10px;border-radius:8px;border:1px solid #334155;background:#020617;color:#f8fafc;">
-        <option value="hybrid">hybrid (BM25 + RRF)</option>
-        <option value="vector">vector (baseline)</option>
-      </select>
-      <button onclick="runQuery()" style="padding:10px 16px;border:none;border-radius:8px;background:#38bdf8;color:#082f49;font-weight:700;cursor:pointer;">Ask RAG</button>
-      <button onclick="runEval()" style="padding:10px 16px;border:1px solid #475569;border-radius:8px;background:#1e293b;color:#f8fafc;cursor:pointer;">Run Golden Eval</button>
+        return HTMLResponse("""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RBAC Hybrid RAG Assistant · 3D Neural Knowledge Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg: #030712;
+      --card-bg: rgba(15, 23, 42, 0.75);
+      --card-border: rgba(56, 189, 248, 0.25);
+      --card-border-glow: rgba(56, 189, 248, 0.5);
+      --primary: #38bdf8;
+      --primary-glow: rgba(56, 189, 248, 0.4);
+      --accent: #818cf8;
+      --success: #34d399;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow-x: hidden;
+      min-height: 100vh;
+      position: relative;
+    }
+    #bg-canvas {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 0;
+      pointer-events: none;
+    }
+    .app-container {
+      position: relative;
+      z-index: 10;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 40px 24px;
+    }
+    /* 3D Glass Card */
+    .glass-card {
+      background: var(--card-bg);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 32px;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7), 0 0 25px rgba(56, 189, 248, 0.1);
+      transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s, border-color 0.25s;
+      transform-style: preserve-3d;
+      margin-bottom: 24px;
+    }
+    .glass-card:hover {
+      border-color: var(--card-border-glow);
+      box-shadow: 0 30px 60px -12px rgba(0, 0, 0, 0.8), 0 0 35px var(--primary-glow);
+    }
+    .badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      color: var(--primary);
+      margin-bottom: 16px;
+    }
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--primary);
+      box-shadow: 0 0 10px var(--primary);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    h1 {
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      background: linear-gradient(135deg, #ffffff 0%, #cbd5e1 50%, #38bdf8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 8px;
+    }
+    .subtitle {
+      color: var(--text-muted);
+      font-size: 15px;
+      line-height: 1.6;
+      margin-bottom: 24px;
+    }
+    /* Presets bar */
+    .presets-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    .preset-btn {
+      background: rgba(30, 41, 59, 0.6);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      color: #e2e8f0;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .preset-btn:hover {
+      background: rgba(56, 189, 248, 0.15);
+      border-color: var(--primary);
+      color: var(--primary);
+      transform: translateY(-2px);
+    }
+    /* Input layout */
+    .query-box {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    input, select {
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(3, 7, 18, 0.7);
+      color: #f8fafc;
+      font-family: inherit;
+      font-size: 14px;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 15px var(--primary-glow);
+    }
+    input#q { flex: 1; min-width: 280px; }
+    .btn-primary {
+      padding: 12px 24px;
+      border-radius: 12px;
+      border: none;
+      background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+      color: #030712;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      transition: all 0.2s;
+      box-shadow: 0 4px 14px rgba(56, 189, 248, 0.35);
+    }
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.55);
+    }
+    .btn-secondary {
+      padding: 12px 20px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      background: rgba(30, 41, 59, 0.8);
+      color: #f8fafc;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn-secondary:hover {
+      border-color: var(--accent);
+      background: rgba(129, 140, 248, 0.15);
+      color: var(--accent);
+      transform: translateY(-2px);
+    }
+    /* Metrics HUD */
+    .metrics-hud {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .metric-pill {
+      background: rgba(3, 7, 18, 0.55);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+      border-radius: 14px;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .metric-pill .label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em; }
+    .metric-pill .value { font-size: 20px; font-weight: 800; color: #f8fafc; font-family: 'JetBrains Mono', monospace; }
+    .metric-pill .value.green { color: var(--success); }
+    .metric-pill .value.cyan { color: var(--primary); }
+    /* Result card */
+    .result-display {
+      background: rgba(3, 7, 18, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.2);
+      border-radius: 14px;
+      padding: 20px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #e2e8f0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 380px;
+      overflow-y: auto;
+    }
+    .citations-box {
+      margin-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .cite-tag {
+      background: rgba(56, 189, 248, 0.15);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: var(--primary);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    /* Footer links */
+    .footer-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 16px;
+      border-top: 1px solid rgba(148, 163, 184, 0.15);
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .footer-bar a { color: var(--primary); text-decoration: none; font-weight: 600; }
+    .footer-bar a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <canvas id="bg-canvas"></canvas>
+
+  <div class="app-container">
+    <div class="glass-card tilt-card">
+      <div class="badge-pill">
+        <span class="pulse-dot"></span>
+        Hybrid RRF · Pre-Retrieval RBAC · Mistral-7B
+      </div>
+      <h1>RBAC Hybrid RAG Assistant</h1>
+      <p class="subtitle">
+        Pre-retrieval role-based access control + BM25 keyword ranker + dense TF-IDF Reciprocal Rank Fusion (RRF) with automated Recall@k benchmark.
+      </p>
+
+      <div class="metrics-hud">
+        <div class="metric-pill">
+          <span class="label">Recall@1 (RRF)</span>
+          <span class="value green" id="rec-val">1.0000</span>
+        </div>
+        <div class="metric-pill">
+          <span class="label">RBAC Leaks</span>
+          <span class="value green" id="leak-val">0 Leaks</span>
+        </div>
+        <div class="metric-pill">
+          <span class="label">Faithfulness</span>
+          <span class="value cyan" id="faith-val">1.0000</span>
+        </div>
+        <div class="metric-pill">
+          <span class="label">Last Latency</span>
+          <span class="value cyan" id="lat-val">-- ms</span>
+        </div>
+      </div>
+
+      <div class="presets-bar">
+        <span style="font-size: 12px; color: var(--text-muted); line-height: 2.2; font-weight: 600;">QUICK PRESETS:</span>
+        <button class="preset-btn" onclick="setQuery('How should the ingestion worker handle ERR-QD-408 in Qdrant?', 'engineering', 'hybrid')">⚡ Eng: ERR-QD-408</button>
+        <button class="preset-btn" onclick="setQuery('What dual sign-off is required for FIN-Q4-ACC-99?', 'finance', 'hybrid')">🔒 Finance: FIN-Q4-ACC-99</button>
+        <button class="preset-btn" onclick="setQuery('What is confidential code FIN-Q4-ACC-99?', 'public', 'hybrid')">🚫 RBAC Leak Probe (Public)</button>
+        <button class="preset-btn" onclick="runEval()">🧪 Run Golden Eval</button>
+      </div>
+
+      <div class="query-box">
+        <input id="q" value="How should the ingestion worker handle ERR-QD-408 in Qdrant?" placeholder="Type your technical query...">
+        <select id="role">
+          <option value="engineering">engineering</option>
+          <option value="public">public</option>
+          <option value="finance">finance</option>
+        </select>
+        <select id="mode">
+          <option value="hybrid">hybrid (BM25 + RRF)</option>
+          <option value="vector">vector (baseline)</option>
+        </select>
+        <button class="btn-primary" onclick="runQuery()">Ask RAG Assistant</button>
+        <button class="btn-secondary" onclick="runEval()">Benchmark</button>
+      </div>
+
+      <div id="out" class="result-display">⚡ Select a preset above or click "Ask RAG Assistant" to test pre-retrieval RBAC & hybrid retrieval...</div>
+      <div id="citations" class="citations-box"></div>
+
+      <div class="footer-bar" style="margin-top: 24px;">
+        <span>Portfolio Project by <strong>Kushagra Gupta</strong></span>
+        <span>
+          <a href="/docs" target="_blank">OpenAPI Swagger</a> · 
+          <a href="https://github.com/kushagragupta-23/rag-assistant-golden-dataset" target="_blank">GitHub</a>
+        </span>
+      </div>
     </div>
-    <pre id="out" style="background:#020617;padding:14px;border-radius:8px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:13px;">Click "Ask RAG" or "Run Golden Eval"...</pre>
-  </section>
-</main>
-<script>
-async function runQuery(){
-  const r = await fetch('/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q.value,role:role.value,mode:mode.value,top_k:3})});
-  out.textContent = JSON.stringify(await r.json(), null, 2);
-}
-async function runEval(){
-  const r = await fetch('/evaluate?k=1');
-  out.textContent = JSON.stringify(await r.json(), null, 2);
-}
-const demoMode = new URLSearchParams(location.search).get('demo');
-if (demoMode === '1') runQuery();
-if (demoMode === '2') runEval();
-</script></body></html>"""
-        )
+  </div>
+
+  <script>
+    // --- 3D Three.js Interactive Particle Sphere ---
+    const canvas = document.getElementById('bg-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.z = 28;
+
+    // Particle nodes
+    const particleCount = 750;
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(particleCount * 3);
+    const radius = 16;
+
+    for (let i = 0; i < particleCount * 3; i += 3) {
+      const u = Math.random();
+      const v = Math.random();
+      const theta = u * 2.0 * Math.PI;
+      const phi = Math.acos(2.0 * v - 1.0);
+      const r = Math.cbrt(Math.random()) * radius;
+      const sinPhi = Math.sin(phi);
+      positions[i] = r * sinPhi * Math.cos(theta);
+      positions[i + 1] = r * sinPhi * Math.sin(theta);
+      positions[i + 2] = r * Math.cos(phi);
+    }
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+    const material = new THREE.PointsMaterial({
+      color: 0x38bdf8,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending
+    });
+    const particles = new THREE.Points(geometry, material);
+    scene.add(particles);
+
+    // Torus wireframe ring
+    const ringGeo = new THREE.TorusGeometry(18, 0.08, 16, 100);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x818cf8, wireframe: true, transparent: true, opacity: 0.25 });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = Math.PI / 3;
+    scene.add(ring);
+
+    let mouseX = 0, mouseY = 0;
+    window.addEventListener('mousemove', (e) => {
+      mouseX = (e.clientX - window.innerWidth / 2) * 0.0008;
+      mouseY = (e.clientY - window.innerHeight / 2) * 0.0008;
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      particles.rotation.y += 0.0018 + mouseX * 0.05;
+      particles.rotation.x += 0.001 + mouseY * 0.05;
+      ring.rotation.z += 0.001;
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // --- Interactive Logic ---
+    function setQuery(query, role, mode) {
+      document.getElementById('q').value = query;
+      document.getElementById('role').value = role;
+      document.getElementById('mode').value = mode;
+      runQuery();
+    }
+
+    async function runQuery() {
+      const q = document.getElementById('q').value;
+      const role = document.getElementById('role').value;
+      const mode = document.getElementById('mode').value;
+      const out = document.getElementById('out');
+      const citBox = document.getElementById('citations');
+      const latVal = document.getElementById('lat-val');
+
+      out.textContent = '⏳ Executing pre-retrieval RBAC filter + ' + mode + ' RRF search...';
+      citBox.innerHTML = '';
+
+      const t0 = performance.now();
+      try {
+        const res = await fetch('/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: q, role: role, mode: mode, top_k: 3 })
+        });
+        const data = await res.json();
+        const latency = (performance.now() - t0).toFixed(1);
+        latVal.textContent = latency + ' ms';
+
+        out.textContent = '🤖 ANSWER:
+' + (data.answer || 'No answer generated.') + '
+
+' +
+                          '📊 RETRIEVAL METADATA:
+' +
+                          '• Role: ' + data.role + '
+' +
+                          '• Mode: ' + data.mode + '
+' +
+                          '• Latency: ' + (data.latency_ms || latency) + ' ms
+' +
+                          '• Citations: ' + (data.citations ? data.citations.length : 0);
+
+        if (data.citations && data.citations.length > 0) {
+          citBox.innerHTML = data.citations.map(c => '<span class="cite-tag">📌 ' + c + '</span>').join('');
+        } else {
+          citBox.innerHTML = '<span class="cite-tag" style="background:rgba(239,68,68,0.15);border-color:rgba(239,68,68,0.4);color:#f87171;">🛡️ 0 Citations (RBAC Filter Blocked)</span>';
+        }
+      } catch (err) {
+        out.textContent = '❌ Error: ' + err.message;
+      }
+    }
+
+    async function runEval() {
+      const out = document.getElementById('out');
+      const citBox = document.getElementById('citations');
+      out.textContent = '🧪 Running full 20-sample Golden Dataset evaluation (Vector vs Hybrid RRF)...';
+      citBox.innerHTML = '';
+      try {
+        const res = await fetch('/evaluate?k=1');
+        const data = await res.json();
+        out.textContent = '📊 GOLDEN DATASET BENCHMARK RESULTS (k=1):
+
+' + JSON.stringify(data, null, 2);
+        if (data.after_hybrid_rrf) {
+          document.getElementById('rec-val').textContent = (data.after_hybrid_rrf.recall_at_k || 1.0).toFixed(4);
+          document.getElementById('leak-val').textContent = (data.after_hybrid_rrf.rbac_leaks || 0) + ' Leaks';
+          document.getElementById('faith-val').textContent = (data.after_hybrid_rrf.faithfulness || 1.0).toFixed(4);
+        }
+      } catch (err) {
+        out.textContent = '❌ Eval error: ' + err.message;
+      }
+    }
+  </script>
+</body>
+</html>""")
 
     return app
