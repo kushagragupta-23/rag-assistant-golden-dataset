@@ -2,7 +2,7 @@
 title: RAG Assistant With Golden Dataset & RBAC
 emoji: 🔎
 colorFrom: blue
-colorTo: cyan
+colorTo: indigo
 sdk: docker
 app_port: 7860
 license: mit
@@ -15,16 +15,17 @@ pinned: false
 
 ### Production-grade Retrieval-Augmented Generation with Role-Based Access Control, BM25+Vector Fusion & Automated Golden Dataset Evaluation
 
+[![CI](https://github.com/kushagragupta-23/rag-assistant-golden-dataset/actions/workflows/ci.yml/badge.svg)](https://github.com/kushagragupta-23/rag-assistant-golden-dataset/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg?style=for-the-badge)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3b82f6.svg?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Tests Passing](https://img.shields.io/badge/Tests-2%2F2%20Passing-brightgreen.svg?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
-[![HF Spaces](https://img.shields.io/badge/🤗%20Live%20Demo-HF%20Spaces-FFD21E.svg?style=for-the-badge)](https://huggingface.co/spaces/kushagragupta-23/rag-assistant-golden-dataset)
+[![HF Spaces](https://img.shields.io/badge/🤗%20Live%20Demo-HF%20Spaces-FFD21E.svg?style=for-the-badge)](https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset)
 [![Mistral-7B](https://img.shields.io/badge/LLM-Mistral--7B%20Instruct-blueviolet.svg?style=for-the-badge)](https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.3)
 
 <br/>
 
-### 🟢 [**▶ Try the Live Demo on Hugging Face Spaces**](https://huggingface.co/spaces/kushagragupta-23/rag-assistant-golden-dataset)
+### 🟢 [**▶ Try the Live Demo on Hugging Face Spaces**](https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset)
 > No setup needed — runs entirely in your browser. Ask questions, switch roles, and run the full golden dataset eval instantly.
 
 ![Overview Banner](assets/overview-banner.png)
@@ -53,7 +54,7 @@ User Query + Role  →  RBAC Filter  →  BM25 + TF-IDF RRF Fusion  →  Mistral
 
 ## 🤗 Hugging Face Spaces — Live Demo
 
-> **[https://huggingface.co/spaces/kushagragupta-23/rag-assistant-golden-dataset](https://huggingface.co/spaces/kushagragupta-23/rag-assistant-golden-dataset)**
+> **[https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset](https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset)**
 
 The live demo lets you:
 - 💬 **Ask any question** against the multi-role document corpus
@@ -170,6 +171,29 @@ rag-assistant-golden-dataset/
 
 ---
 
+
+---
+
+## 🧠 Engineering Decisions & Trade-offs (Systems Deep Dive)
+
+| Decision | Chosen Architecture | Alternative Considered | Why & Trade-off |
+|---|---|---|---|
+| **Access Control** | **Pre-retrieval RBAC metadata filtering** | Post-retrieval LLM prompt filtering | Post-retrieval filtering wastes LLM context tokens and risks prompt leakage. Pre-retrieval guarantees mathematical zero data leaks before embeddings or ranks are computed. |
+| **Search Strategy** | **BM25 + TF-IDF Reciprocal Rank Fusion (RRF, k=60)** | Dense vector-only (embeddings) | Pure cosine embedding fails on exact policy codes (e.g. , ). BM25 guarantees keyword recall; RRF combines both without manual score normalization. |
+| **Evaluation Gate** | **Automated Golden Dataset (Recall@k, MRR, Faithfulness)** | Ad-hoc manual prompt inspection | Automated 20-sample regression suite runs in CI on every commit, preventing silent retrieval degradation. |
+| **Inference Mode** | **Mistral-7B via HF Inference API + local fallback** | Heavy local model load / closed-source OpenAI | Zero GPU memory requirement on host machine; graceful offline degradation to structured context echo. |
+
+---
+
+## 🎯 2-Minute Interview Walkthrough (Show & Tell)
+
+If you are demonstrating this project in an engineering interview, follow this exact 4-step sequence:
+
+1. **Open the Live Demo**: Navigate to [huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset](https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset).
+2. **Demonstrate RBAC Security**: Select role `public`, query `"What is FIN-Q4-ACC-99?"` → observe **0 citations returned** (confidential finance policy is completely isolated).
+3. **Switch to Authorized Role**: Switch role to `finance`, run the same query → observe instant retrieval with exact citation and chunk ID.
+4. **Run Golden Dataset Evaluation**: Click **"Run Golden Eval"** → walk through the metrics comparison table showing **Recall@1 jump from 0.75 → 1.00** and **0 RBAC leaks**.
+
 ## 🛠️ Tech Stack
 
 `FastAPI` · `Pydantic` · `BM25` · `TF-IDF` · `Reciprocal Rank Fusion` · `Mistral-7B-Instruct` · `HF Inference API` · `pytest` · `Docker`
@@ -180,7 +204,7 @@ rag-assistant-golden-dataset/
 
 | Resource | URL |
 |----------|-----|
-| 🤗 Live Demo | [huggingface.co/spaces/kushagragupta-23/rag-assistant-golden-dataset](https://huggingface.co/spaces/kushagragupta-23/rag-assistant-golden-dataset) |
+| 🤗 Live Demo | [huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset](https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset) |
 | 📦 GitHub | [github.com/kushagragupta-23/rag-assistant-golden-dataset](https://github.com/kushagragupta-23/rag-assistant-golden-dataset) |
 | 🤖 Mistral-7B Model | [huggingface.co/mistralai/Mistral-7B-Instruct-v0.3](https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.3) |
 
