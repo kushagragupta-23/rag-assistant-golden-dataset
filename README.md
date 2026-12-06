@@ -25,6 +25,8 @@ pinned: false
 
 </div>
 
+**Preparing for an interview?** Read the [interview guide](#interview-guide-why-this-and-not-that) for the reasoning behind every design choice.
+
 ## What this is
 
 An internal-knowledge assistant where **different users may only see different documents**. A support agent (`public`), an engineer (`engineering`) and a finance analyst (`finance`) ask questions against the same corpus; each gets answers *only* from the chunks their role can read, with a citation for every answer.
@@ -78,11 +80,23 @@ make eval    # writes results/eval_report.md
 make run     # http://localhost:8000  (UI)  and  /docs  (Swagger)
 ```
 
-Docker: `docker compose up --build` serves the app on http://localhost:7860.
+Docker: `docker compose up --build` serves the app on http://localhost:7860. For a free public demo, see [hosting](#free-live-demo-hosting).
 
 **Turn on LLM answers** (optional): copy `.env.example` to `.env`, set `LLM_MODE=live`, then either set `HF_TOKEN` (uses `mistralai/Mistral-7B-Instruct-v0.3` through Hugging Face Inference Providers) or point `LLM_BASE_URL` at a local Ollama/vLLM server. `docker compose --profile llm up` starts Ollama alongside the app.
 
 **Turn on dense retrieval** (optional): `make install-dense && make eval-dense` downloads `all-MiniLM-L6-v2` and writes `results/eval_report_dense.md`.
+
+## Free live demo hosting
+
+The app is light (no GPU, no model download by default, well under 512 MB of RAM), so free tiers are enough. The built-in web UI is the demo; no Streamlit or Gradio wrapper is needed.
+
+| Host | How | Trade-off |
+|---|---|---|
+| **Hugging Face Spaces** (main) | Create a Docker Space and push this repo; the YAML header at the top of this README configures it | Free, no card, most memory. Sleeps after a long idle period |
+| **Render** (mirror) | Dashboard → New → Blueprint → this repo (`render.yaml` is included) | Free, no card. Sleeps after 15 min idle; first visit takes about a minute to wake |
+| **Google Cloud Run** | `gcloud run deploy --source . --allow-unauthenticated` | Generous free allowance and fast cold starts, but needs a billing account |
+
+Before an interview, open the demo link a couple of minutes early so it is awake.
 
 ## API
 
@@ -122,6 +136,68 @@ results/               generated evaluation reports
 | **TF-IDF as the default vector leg** | Always load an embedding model | Tests and CI run in seconds with no downloads or GPU. Dense retrieval is one flag away when semantics matter. |
 | **Extractive fallback answer** | Fail when no LLM is configured | The service is always usable and evaluation is deterministic; the LLM is an upgrade, not a dependency. |
 | **Golden set with question types** | One overall accuracy number | Per-type recall shows *where* retrieval fails (paraphrases), which is what tells you what to build next. |
+
+## Interview guide: why this and not that
+
+### 60-second pitch
+
+> "I built a RAG assistant for internal documents where different users are allowed to see different things. Access control happens *before* retrieval, so a restricted document can never be ranked, cited or sent to the LLM. Retrieval fuses BM25 and vector search with Reciprocal Rank Fusion. What I'm proudest of is the evaluation: a 26-question golden dataset with question types and attack probes runs in CI. Error analysis on it took Recall@1 from 0.70 to 0.90 and showed that the two remaining misses need dense embeddings, which is the next step."
+
+**Numbers to remember:** 26 golden questions (20 answerable, 6 RBAC probes) · Recall@1 0.90 · MRR 0.90 · exact-code recall 1.00 · 0 leaks · 16 tests · 19 chunks across 6 documents and 3 roles.
+
+### Design choices
+
+**Why RAG and not fine-tuning?**
+The knowledge changes (policies, runbooks) and differs per user. Fine-tuning bakes facts into weights: it can't cite a source, can't be updated without retraining, and can't hide a fact from one user while showing it to another. RAG updates by re-indexing and every answer points to its chunk.
+
+**Why filter by role *before* retrieval, not after?**
+Three options: (1) post-filter the results, (2) tell the LLM to ignore restricted text, (3) pre-filter. Option 2 is a prompt-injection risk. Option 1 still lets restricted chunks take top-k slots, so authorised results get crowded out, and the restricted text passes through scoring and logs. Pre-filtering makes leaks structurally impossible. *Alternative at scale:* one index per role is simple but duplicates shared documents; metadata filters in a vector DB (Qdrant payload filters, pgvector `WHERE`) are the production version of this design.
+
+**Why hybrid BM25 + vector, not pure dense embeddings?**
+Dense embeddings are good at meaning but weak on exact identifiers such as `ERR-QD-408` or `FIN-Q4-ACC-99`, which tokenise into fragments with no special meaning. BM25 is the opposite: exact terms are its strength, paraphrases its weakness. Enterprise questions mix both, so combine them. *Evidence from my eval:* on the pgvector question, the vector leg ranks a similar-looking migration chunk first and BM25 ranks the right one first; hybrid keeps the right one.
+
+**Why Reciprocal Rank Fusion, not a weighted sum of scores?**
+BM25 scores are unbounded (0 to ~20) and cosine is 0 to 1, so adding them needs normalisation and a tuned weight that shifts with every corpus. RRF uses only ranks, `1/(60 + rank)`, so there is nothing to calibrate. k=60 is the value from the original RRF paper (Cormack et al., 2009); it keeps rank 1 from dominating. *Trade-off:* RRF throws away how *much* better the top result was, so I break ties with normalised raw scores.
+
+**Why TF-IDF as the default vector leg?**
+So tests and CI run in under a second, with no model download or GPU. The vector leg is an interface: any embedder (`RAG_EMBEDDER=sentence-transformers`) plugs in. *Honest limitation:* with TF-IDF both legs are lexical, so on this corpus hybrid ties BM25. Its real value appears with a dense leg.
+
+**Why stemming and stopwords?**
+Error analysis, not guesswork. The misses were `approve`/`approval`, `cancelled`/`canceled`, `create`/`created`. A light suffix stemmer fixed them without question-specific rules (Recall@1 0.70 → 0.90). *Why not lemmatisation (spaCy)?* It is more accurate but adds a large dependency for no measured gain here.
+
+**Why chunks of about 240 characters with 40 overlap?**
+Policy documents state one fact per sentence or two. Small chunks make citations precise and keep the prompt short. The overlap stops a fact being cut in half at a boundary. *Trade-off:* questions that need several facts may need a larger top-k.
+
+**Why Mistral-7B through an OpenAI-compatible API, and not GPT-4?**
+Internal documents are sensitive. An open-weights model can be self-hosted (Ollama, vLLM) so data never leaves the company, and 7B runs on a single GPU. Using the OpenAI-compatible format means switching between the Hugging Face router, Ollama, vLLM or a hosted model is one environment variable. Temperature 0, cite `[chunk_id]`, and say "I don't know" when the context is missing reduce hallucination.
+
+**Why an extractive fallback?**
+The service must work when the LLM is down or not configured. Returning the top chunk with its citation is always grounded, and it keeps the evaluation deterministic.
+
+### Evaluation choices
+
+**Why a golden dataset and not manual testing?**
+Manual spot checks don't catch regressions. A fixed, versioned set runs on every commit, and CI fails if quality drops below a floor (Recall@3 ≥ 0.85, exact codes 1.00, zero leaks). Thresholds instead of exact equality let the set grow without breaking the build every time.
+
+**Why question types?**
+One overall number hides *where* it fails. Per-type recall showed exact-code and lookup questions were solved and paraphrases were the gap, which pointed straight to dense embeddings.
+
+**Why these metrics?**
+Recall@k: is the right chunk in what the LLM sees? MRR: how high is it ranked (matters with small top-k)? Precision@k: how much noise goes into the prompt? Leaks: does any response contain a fact the role may not see?
+
+**What the "faithfulness" number is and isn't.**
+It is a keyword proxy (is the expected fact in the answer *and* in a cited chunk?), not an LLM-judged score. Next step: an LLM-as-judge or RAGAS faithfulness once generation is on.
+
+**"Your earlier version showed 1.00 everywhere. What changed?"**
+The first golden set had 8 easy questions, and the scoring had rules that only helped those questions. I grew the set to 26 with paraphrases and attack probes, removed the special-case rules, and reported the real numbers. A perfect score on a small set usually means the test is too easy.
+
+### Questions to expect
+
+- **How would you scale to a million documents?** Move to a vector DB with role metadata filters and an HNSW index, keep BM25 in Elasticsearch/OpenSearch or use the DB's sparse vectors, and ingest incrementally instead of rebuilding.
+- **How would you improve the paraphrase misses?** Dense embeddings in the vector leg, then a cross-encoder re-ranker on the fused top 20, each measured on the golden set.
+- **How do you handle a role change or a deleted document?** Roles are checked at query time, so a role change applies on the next query. There is no delete endpoint yet; it would remove a document's chunks by `doc_id` and rebuild the statistics (with a vector DB, a delete-by-filter).
+- **What about prompt injection inside documents?** Pre-retrieval RBAC limits what an attacker's document can reach, and the system prompt restricts the model to answering from the passages with citations. Next steps: scan ingested text for instructions and check that every citation in an LLM answer is a retrieved chunk id.
+- **How do you know it's not overfitted?** The set includes questions written to fail lexical search, the misses are published in `results/eval_report.md`, and no rule in the retriever mentions a specific question.
 
 ## Limitations and next steps
 

@@ -14,4 +14,5 @@ ENV HOME=/home/user \
     PYTHONPATH=/app/src
 
 EXPOSE 7860
-CMD ["uvicorn", "rag_engine:create_rag_app", "--factory", "--host", "0.0.0.0", "--port", "7860"]
+# Hugging Face Spaces uses 7860; Render, Cloud Run and others pass the port in $PORT.
+CMD ["sh", "-c", "uvicorn rag_engine:create_rag_app --factory --host 0.0.0.0 --port ${PORT:-7860}"]

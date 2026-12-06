@@ -1,0 +1,11 @@
+# Render Blueprint: free web service built from the Dockerfile.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repository.
+services:
+  - type: web
+    name: rag-assistant-golden-dataset
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: LLM_MODE
+        value: "off"
