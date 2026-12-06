@@ -19,7 +19,6 @@ pinned: false
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3b82f6.svg?logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![HF Spaces](https://img.shields.io/badge/🤗%20Live%20Demo-HF%20Spaces-FFD21E.svg)](https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset)
 
 ![Web UI](assets/ui-console.png)
 
@@ -88,13 +87,21 @@ Docker: `docker compose up --build` serves the app on http://localhost:7860. For
 
 ## Free live demo hosting
 
-The app is light (no GPU, no model download by default, well under 512 MB of RAM), so free tiers are enough. The built-in web UI is the demo; no Streamlit or Gradio wrapper is needed.
+Two ways to show the project, both free with no credit card:
 
-| Host | How | Trade-off |
-|---|---|---|
-| **Hugging Face Spaces** (main) | Create a Docker Space and push this repo; the YAML header at the top of this README configures it | Free, no card, most memory. Sleeps after a long idle period |
-| **Render** (mirror) | Dashboard → New → Blueprint → this repo (`render.yaml` is included) | Free, no card. Sleeps after 15 min idle; first visit takes about a minute to wake |
-| **Google Cloud Run** | `gcloud run deploy --source . --allow-unauthenticated` | Generous free allowance and fast cold starts, but needs a billing account |
+**1. Streamlit app (recommended for recruiters).** `streamlit_app.py` runs the same retriever and evaluation in one process: ask questions as different roles, compare retrievers, and see the golden-dataset results and misses.
+
+```bash
+pip install -e ".[demo]" && streamlit run streamlit_app.py   # try it locally
+```
+
+Deploy on [Streamlit Community Cloud](https://share.streamlit.io): sign in with GitHub → **Create app** → pick this repo, branch `main`, main file `streamlit_app.py` → **Deploy**. It reads `requirements.txt`. Free apps sleep after 12 hours without visitors; the first visit after that shows a "wake up" button.
+
+![Streamlit demo](assets/ss-streamlit.png)
+
+**2. The full FastAPI website and API.** On [Render](https://render.com): **New → Blueprint** → this repo (`render.yaml` is included). Free, no card; it sleeps after 15 minutes idle and takes about a minute to wake. Google Cloud Run (`gcloud run deploy --source .`) also works but needs a billing account.
+
+**Why not Cloudflare Workers?** The free plan allows 10 ms of CPU and 128 MB of memory per request, and Python runs there in WebAssembly. Running the golden evaluation takes far more than 10 ms, so it doesn't fit without a paid plan.
 
 Before an interview, open the demo link a couple of minutes early so it is awake.
 
@@ -124,6 +131,8 @@ src/
   hf_llm.py            backwards-compatible Hugging Face helpers
   ui_pages.py, portfolio_ui.py, portfolio_theme.py   built-in web UI
 tests/test_rag.py      unit, API and regression-gate tests
+streamlit_app.py       free-hostable Streamlit demo
+render.yaml            Render deploy blueprint
 results/               generated evaluation reports
 ```
 
@@ -208,10 +217,10 @@ The first golden set had 8 easy questions, and the scoring had rules that only h
 
 ## 2-minute demo walkthrough
 
-1. Run `make run` (or open the [live demo](https://huggingface.co/spaces/kushagragupta1998/rag-assistant-golden-dataset)).
+1. Open the Streamlit demo, or run `make run` for the full website.
 2. Role `public`, ask *"What is FIN-Q4-ACC-99?"* → no restricted chunk is returned.
 3. Switch to `finance`, ask again → the answer cites `fin-close#0`.
-4. Click **Run golden evaluation** → vector-only vs BM25-only vs hybrid on the same 26 questions, with 0 RBAC leaks.
+4. Open the **Golden evaluation** tab (or click **Run golden evaluation** on the website) → vector-only vs BM25-only vs hybrid on the same 26 questions, with 0 RBAC leaks.
 
 | Query with citations | Golden evaluation |
 |---|---|

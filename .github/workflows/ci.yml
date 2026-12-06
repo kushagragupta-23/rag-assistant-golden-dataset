@@ -23,7 +23,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests streamlit_app.py
       - name: Tests (includes the golden-dataset regression gate)
         run: pytest -v
       - name: Evaluation report
