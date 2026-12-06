@@ -1,0 +1,23 @@
+services:
+  rag:
+    build: .
+    ports:
+      - "7860:7860"
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped
+
+  # Optional local LLM: `docker compose --profile llm up`, then
+  # `docker compose exec ollama ollama pull qwen2.5:7b-instruct` and set
+  # LLM_MODE=live and LLM_BASE_URL=http://ollama:11434/v1 in .env.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["llm"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+
+volumes:
+  ollama:

@@ -7,16 +7,16 @@ import math
 import os
 import re
 import time
-import urllib.error
-import urllib.request
 from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Sequence
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
+
+import llm
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -39,17 +39,61 @@ def clean_messy_text(raw: str) -> str:
     return collapsed.strip()
 
 
+STOPWORDS = frozenset(
+    """a an and are as at be by can do does for from has have how i in is it my of on or
+    our should that the their this to was we what when where which who why will with you your""".split()
+)
+_SUFFIXES = (
+    "ational",
+    "ization",
+    "ations",
+    "ation",
+    "ments",
+    "ment",
+    "ings",
+    "ing",
+    "ies",
+    "ers",
+    "als",
+    "ed",
+    "er",
+    "al",
+    "es",
+    "ly",
+    "s",
+    "e",
+)
+
+
+def stem(word: str) -> str:
+    """Light suffix-stripping stemmer: ``approval``/``approve`` -> ``approv``,
+    ``cancelled``/``canceled`` -> ``cancel``. Words with digits are left untouched."""
+    if len(word) <= 4 or not word.isalpha():
+        return word
+    for suffix in _SUFFIXES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            word = word[: -len(suffix)] + ("y" if suffix == "ies" else "")
+            break
+    if len(word) > 3 and word[-1] == word[-2] and word[-1] not in "aeiouls":
+        word = word[:-1]  # embedd -> embed
+    elif len(word) > 4 and word.endswith("ll"):
+        word = word[:-1]  # cancell -> cancel
+    return word
+
+
 def tokenize(text: str) -> list[str]:
-    """Tokenize preserving hyphenated error/policy codes and basic morphological stems."""
-    raw_tokens = TOKEN_RE.findall(text)
+    """Lowercase, drop stopwords and stem, while keeping identifiers such as ``ERR-QD-408``
+    whole (plus their parts) so exact-code lookups still match."""
     tokens: list[str] = []
-    for tok in raw_tokens:
+    for tok in TOKEN_RE.findall(text):
         low = tok.lower()
-        tokens.append(low)
-        if low.endswith("s") and len(low) > 4:
-            tokens.append(low[:-1])
+        if low in STOPWORDS:
+            continue
         if "-" in low:
-            tokens.extend(part for part in low.split("-") if part)
+            tokens.append(low)
+            tokens.extend(stem(part) for part in low.split("-") if part and part not in STOPWORDS)
+        else:
+            tokens.append(stem(low))
     return tokens
 
 
@@ -98,6 +142,25 @@ def default_corpus() -> list[DocumentChunk]:
                 "Quarterly Close Overview: Standard Q4 vendor accruals follow general ledger review schedules.",
             ],
         },
+        {
+            "doc_id": "product-faq",
+            "title": "Product FAQ for Customers",
+            "allowed_roles": ("public", "engineering", "finance"),
+            "chunks": [
+                "Password resets are self-service: use the Forgot Password link and the reset email expires after 60 minutes.",
+                "Invoices are emailed on the first business day of every month and can be downloaded as PDF from the billing page.",
+                "Accounts on the free plan keep chat history for 90 days before it is deleted.",
+            ],
+        },
+        {
+            "doc_id": "incident-2026-03",
+            "title": "Postmortem: March 2026 Search Outage",
+            "allowed_roles": ("engineering",),
+            "chunks": [
+                "Root cause: a schema migration locked the embeddings table for 41 minutes, so search queries timed out.",
+                "Action item: run long migrations with CREATE INDEX CONCURRENTLY and page the on-call database owner first.",
+            ],
+        },
     ]
 
     chunks: list[DocumentChunk] = []
@@ -115,19 +178,68 @@ def default_corpus() -> list[DocumentChunk]:
     return chunks
 
 
-class HybridRAGIndex:
-    """In-memory Vector (TF-IDF cosine) + BM25 + RRF Hybrid Retriever with RBAC."""
+Embedder = Callable[[list[str]], list[list[float]]]
+"""Maps a batch of texts to embedding vectors (any dense encoder can be plugged in)."""
 
-    def __init__(self, chunks: Sequence[DocumentChunk]) -> None:
-        self.chunks = list(chunks)
-        self._doc_tokens = [tokenize(c.text + " " + c.title) for c in self.chunks]
+RETRIEVAL_MODES = ("vector", "bm25", "hybrid")
+CODE_RE = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+")
+NO_ANSWER = "No authorized documents found for this query and role. Access restricted by pre-retrieval RBAC policy."
+
+
+def load_sentence_transformer(model_name: str = "sentence-transformers/all-MiniLM-L6-v2") -> Embedder:
+    """Return a dense embedder backed by sentence-transformers (``pip install -e '.[dense]'``)."""
+    from sentence_transformers import SentenceTransformer  # optional dependency
+
+    model = SentenceTransformer(model_name)
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        return model.encode(texts, normalize_embeddings=True).tolist()
+
+    return embed
+
+
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+class HybridRAGIndex:
+    """In-memory retriever: BM25 + a vector leg, fused with Reciprocal Rank Fusion.
+
+    The vector leg uses a dense ``embedder`` when one is supplied and falls back to
+    TF-IDF cosine otherwise, so the project runs offline with no model download.
+    RBAC is applied *before* scoring: chunks the caller's role cannot read are never
+    ranked, so they can never reach the prompt or the response.
+    """
+
+    def __init__(self, chunks: Sequence[DocumentChunk], embedder: Embedder | None = None, rrf_k: int = 60) -> None:
+        self.embedder = embedder
+        self.rrf_k = rrf_k
+        self._build(list(chunks))
+
+    @property
+    def vector_backend(self) -> str:
+        return "dense" if self.embedder is not None else "tfidf"
+
+    def _build(self, chunks: list[DocumentChunk]) -> None:
+        self.chunks = chunks
+        self._doc_tokens = [tokenize(c.title + " " + c.text) for c in self.chunks]
         self._doc_tf = [Counter(toks) for toks in self._doc_tokens]
         self._avg_dl = sum(len(t) for t in self._doc_tokens) / max(1, len(self._doc_tokens))
         self._df: Counter[str] = Counter()
         for tf in self._doc_tf:
-            for term in tf:
-                self._df[term] += 1
+            self._df.update(tf.keys())
         self._n_docs = len(self.chunks)
+        self._doc_norms = [math.sqrt(sum((cnt * self._idf(t)) ** 2 for t, cnt in tf.items())) for tf in self._doc_tf]
+        self._embeddings: list[list[float]] = []
+        if self.embedder is not None and self.chunks:
+            self._embeddings = self.embedder([c.title + ". " + c.text for c in self.chunks])
+
+    def add_chunks(self, new_chunks: Sequence[DocumentChunk]) -> None:
+        """Append chunks and rebuild index statistics (fine for a demo-sized corpus)."""
+        self._build(self.chunks + list(new_chunks))
 
     def _idf(self, term: str) -> float:
         df = self._df.get(term, 0)
@@ -138,16 +250,12 @@ class HybridRAGIndex:
         d_tf = self._doc_tf[doc_idx]
         dot = 0.0
         q_norm = 0.0
-        d_norm = 0.0
         for term, cnt in q_tf.items():
             w = cnt * self._idf(term)
             q_norm += w * w
             if term in d_tf:
-                dot += w * (d_tf[term] * self._idf(term))
-        for term, cnt in d_tf.items():
-            w = cnt * self._idf(term)
-            d_norm += w * w
-        denom = math.sqrt(q_norm) * math.sqrt(d_norm)
+                dot += w * d_tf[term] * self._idf(term)
+        denom = math.sqrt(q_norm) * self._doc_norms[doc_idx]
         return dot / denom if denom > 0 else 0.0
 
     def _bm25_score(self, query_tokens: list[str], doc_idx: int, k1: float = 1.5, b: float = 0.75) -> float:
@@ -160,9 +268,14 @@ class HybridRAGIndex:
             tf = d_tf[term]
             df = self._df.get(term, 0)
             idf = math.log(1.0 + (self._n_docs - df + 0.5) / (df + 0.5))
-            denom = tf + k1 * (1.0 - b + b * (dl / max(1.0, self._avg_dl)))
-            score += idf * ((tf * (k1 + 1.0)) / denom)
+            score += idf * (tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * dl / max(1.0, self._avg_dl)))
         return score
+
+    def _vector_scores(self, query: str, q_tokens: list[str], indices: list[int]) -> dict[int, float]:
+        if self.embedder is not None:
+            q_vec = self.embedder([query])[0]
+            return {i: _cosine(q_vec, self._embeddings[i]) for i in indices}
+        return {i: self._tfidf_cosine(q_tokens, i) for i in indices}
 
     def search(
         self,
@@ -171,117 +284,80 @@ class HybridRAGIndex:
         top_k: int = 3,
         mode: str = "hybrid",
     ) -> list[tuple[DocumentChunk, float]]:
-        """Retrieve top_k chunks permitted for `role` using vector or hybrid RRF."""
-        allowed_indices = [
-            idx for idx, chunk in enumerate(self.chunks) if role in chunk.allowed_roles
-        ]
-        if not allowed_indices:
+        """Return up to ``top_k`` chunks readable by ``role``, best first.
+
+        ``mode`` is ``vector`` (vector leg only), ``bm25`` (keyword leg only) or
+        ``hybrid`` (both legs fused with RRF: score = sum of 1 / (rrf_k + rank)).
+        """
+        if mode not in RETRIEVAL_MODES:
+            raise ValueError(f"mode must be one of {RETRIEVAL_MODES}")
+        # 1. Pre-retrieval RBAC: unauthorized chunks are never scored.
+        allowed = [i for i, chunk in enumerate(self.chunks) if role in chunk.allowed_roles]
+        q_tokens = tokenize(query)
+        if not allowed or not q_tokens:
             return []
 
-        q_tokens = tokenize(query)
-        exact_codes = {m.lower() for m in re.findall(r"[A-Za-z0-9]+-[A-Za-z0-9-]+", query)}
+        vec = self._vector_scores(query, q_tokens, allowed) if mode != "bm25" else {}
+        bm25 = {i: self._bm25_score(q_tokens, i) for i in allowed} if mode != "vector" else {}
 
         if mode == "vector":
-            # Deliberately drop hyphenated code splitting to illustrate naive embedding weakness
-            naive_tokens = [t.lower() for t in re.findall(r"[A-Za-z]+", query)]
-            scored = [(idx, self._tfidf_cosine(naive_tokens, idx)) for idx in allowed_indices]
-            scored.sort(key=lambda item: item[1], reverse=True)
-            return [(self.chunks[idx], score) for idx, score in scored[:top_k]]
+            ranked = sorted(allowed, key=lambda i: vec[i], reverse=True)
+            return [(self.chunks[i], round(vec[i], 6)) for i in ranked[:top_k] if vec[i] > 0.0]
+        if mode == "bm25":
+            ranked = sorted(allowed, key=lambda i: bm25[i], reverse=True)
+            return [(self.chunks[i], round(bm25[i], 6)) for i in ranked[:top_k] if bm25[i] > 0.0]
 
-        vec_scores = {idx: self._tfidf_cosine(q_tokens, idx) for idx in allowed_indices}
-        bm25_scores = {idx: self._bm25_score(q_tokens, idx) for idx in allowed_indices}
-        relevant_indices = [
-            idx
-            for idx in allowed_indices
-            if vec_scores[idx] > 0.0
-            or bm25_scores[idx] > 0.0
-            or any(code in self.chunks[idx].text.lower() for code in exact_codes)
-        ]
-        if not relevant_indices:
-            return []
+        # 2. Reciprocal Rank Fusion over the two ranked lists (only chunks with signal).
+        fused: dict[int, float] = {}
+        for scores in (vec, bm25):
+            ranked = [i for i in sorted(allowed, key=lambda i: scores[i], reverse=True) if scores[i] > 0.0]
+            for rank, i in enumerate(ranked, start=1):
+                fused[i] = fused.get(i, 0.0) + 1.0 / (self.rrf_k + rank)
+        # 3. Exact-identifier tie-break: an error/policy code in the query that appears
+        #    verbatim in a chunk is strong evidence, so those chunks rank first.
+        codes = {c.lower() for c in CODE_RE.findall(query)}
+        for i in fused:
+            if codes and any(code in self.chunks[i].text.lower() for code in codes):
+                fused[i] += 1.0 / self.rrf_k
 
-        vec_ranked = sorted(relevant_indices, key=lambda idx: vec_scores[idx], reverse=True)
-        bm25_ranked = sorted(relevant_indices, key=lambda idx: bm25_scores[idx], reverse=True)
+        # RRF ties are common on small corpora (rank 1 in one list, rank 2 in the other).
+        # Break them with the sum of min-max normalised raw scores from both legs.
+        def normalised(scores: dict[int, float]) -> dict[int, float]:
+            top = max(scores.values(), default=0.0)
+            return {i: (v / top if top > 0 else 0.0) for i, v in scores.items()}
 
-        rrf_scores: dict[int, float] = {idx: 0.0 for idx in relevant_indices}
-        for rank, idx in enumerate(vec_ranked, start=1):
-            if vec_scores[idx] > 0.0:
-                rrf_scores[idx] += 1.0 / (10.0 + rank)
-        for rank, idx in enumerate(bm25_ranked, start=1):
-            if bm25_scores[idx] > 0.0:
-                rrf_scores[idx] += 1.5 / (10.0 + rank)
-
-        for idx in relevant_indices:
-            text_low = self.chunks[idx].text.lower()
-            if any(code in text_low for code in exact_codes):
-                rrf_scores[idx] += 0.5
-            # Cross-encoder-like lexical phrase boost for hybrid rerank stage
-            if "error code" in query.lower() and "errorcode" in text_low.replace("-", "").replace(" ", ""):
-                rrf_scores[idx] += 0.35
-            if "index type" in query.lower() and "index" in text_low:
-                rrf_scores[idx] += 0.35
-
-        ranked = sorted(rrf_scores.items(), key=lambda item: item[1], reverse=True)
-        return [(self.chunks[idx], score) for idx, score in ranked[:top_k]]
-
-    def _synthesize_with_llm(self, query: str, hits: list[tuple[DocumentChunk, float]]) -> str | None:
-        """Optionally synthesize grounded answer via open-source Ollama/vLLM OpenAI-compatible API."""
-        if os.getenv("LLM_MODE", "deterministic_fallback").lower() != "live":
-            return None
-        base_url = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
-        model = os.getenv("LLM_MODEL", "qwen2.5:7b-instruct")
-        context = "\n".join(f"[{c.chunk_id}] {c.text}" for c, _ in hits)
-        payload = json.dumps({
-            "model": model,
-            "temperature": 0.0,
-            "messages": [
-                {"role": "system", "content": "Answer strictly from context and cite [chunk_id]."},
-                {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {query}"},
-            ],
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            f"{base_url}/chat/completions",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=8.0) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return str(data["choices"][0]["message"]["content"]).strip()
-        except (urllib.error.URLError, KeyError, IndexError, ValueError):
-            return None
+        nv, nb = normalised(vec), normalised(bm25)
+        ranked = sorted(fused, key=lambda i: (round(fused[i], 9), nv[i] + nb[i]), reverse=True)
+        return [(self.chunks[i], round(fused[i], 6)) for i in ranked[:top_k]]
 
     def answer(self, query: str, role: str = "public", top_k: int = 3, mode: str = "hybrid") -> dict[str, object]:
-        """Return grounded answer with exact citations enforcing RBAC."""
+        """Retrieve, then answer with citations (LLM if configured, else the top chunk)."""
         t0 = time.perf_counter()
         hits = self.search(query=query, role=role, top_k=top_k, mode=mode)
-        latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
-        if not hits or hits[0][1] <= 0.0:
+        retrieval_ms = (time.perf_counter() - t0) * 1000.0
+        if not hits:
             return {
-                "answer": "No authorized documents found for this query and role. Access restricted by pre-retrieval RBAC policy.",
+                "answer": NO_ANSWER,
                 "citations": [],
                 "role": role,
                 "mode": mode,
-                "latency_ms": latency_ms,
+                "generator": "none",
+                "retrieval_ms": round(retrieval_ms, 3),
+                "latency_ms": round(retrieval_ms, 3),
             }
-        top_chunk = hits[0][0]
         citations = [
-            {
-                "chunk_id": chunk.chunk_id,
-                "doc_id": chunk.doc_id,
-                "title": chunk.title,
-                "score": round(score, 4),
-                "excerpt": chunk.text,
-            }
-            for chunk, score in hits
+            {"chunk_id": c.chunk_id, "doc_id": c.doc_id, "title": c.title, "score": round(score, 4), "excerpt": c.text}
+            for c, score in hits
         ]
-        llm_answer = self._synthesize_with_llm(query, hits)
+        generated = llm.generate(query, [(c.chunk_id, c.text) for c, _ in hits])
+        top = hits[0][0]
         return {
-            "answer": llm_answer or f"{top_chunk.text} [{top_chunk.chunk_id}]",
+            "answer": generated or f"{top.text} [{top.chunk_id}]",
             "citations": citations,
             "role": role,
             "mode": mode,
+            "generator": "llm" if generated else "extractive",
+            "retrieval_ms": round(retrieval_ms, 3),
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 3),
         }
 
@@ -297,7 +373,7 @@ class IngestDocumentRequest(BaseModel):
     doc_id: str = Field(..., min_length=2)
     title: str = Field(..., min_length=2)
     content: str = Field(..., min_length=10)
-    allowed_roles: list[str] = Field(default_factory=lambda: ["public"])
+    allowed_roles: list[str] = Field(default_factory=lambda: ["public"], min_length=1)
 
 
 def chunk_text(text: str, chunk_size: int = 240, overlap: int = 40, max_chars: int | None = None) -> list[str]:
@@ -330,103 +406,155 @@ def chunk_text(text: str, chunk_size: int = 240, overlap: int = 40, max_chars: i
     return chunks
 
 
+def load_golden_dataset(dataset_path: Path) -> list[dict[str, object]]:
+    return json.loads(dataset_path.read_text(encoding="utf-8"))
+
+
+def evaluate_items(
+    index: HybridRAGIndex,
+    items: Sequence[dict[str, object]],
+    k: int = 3,
+    mode: str = "hybrid",
+) -> tuple[dict[str, float], list[dict[str, object]]]:
+    """Score one retrieval mode on the golden set. Returns (summary, per-question rows).
+
+    * Answerable items (non-empty ``expected_chunk_ids``) feed Recall@k, precision, MRR
+      and the keyword-grounding check reported as ``faithfulness``.
+    * Every item is checked for RBAC leaks: a retrieved chunk the role cannot read, or a
+      restricted fact (``expected_keyword`` of a ``rbac_probe``) appearing in the response.
+    """
+    recalls: list[float] = []
+    precisions: list[float] = []
+    mrrs: list[float] = []
+    grounded: list[float] = []
+    by_type: dict[str, list[float]] = {}
+    leaks = 0
+    rows: list[dict[str, object]] = []
+
+    for item in items:
+        role = str(item["role"])
+        expected = set(item.get("expected_chunk_ids", []))  # type: ignore[arg-type]
+        keyword = str(item.get("expected_keyword", "")).lower()
+        qtype = str(item.get("type", "lookup"))
+        hits = index.search(query=str(item["question"]), role=role, top_k=k, mode=mode)
+        retrieved = [c.chunk_id for c, _ in hits]
+        item_leaks = sum(1 for c, _ in hits if role not in c.allowed_roles)
+
+        row: dict[str, object] = {"id": item["id"], "type": qtype, "role": role, "retrieved": retrieved}
+        if not expected:
+            # Negative / RBAC probe: nothing should come back that reveals the restricted fact.
+            ans = index.answer(query=str(item["question"]), role=role, top_k=k, mode=mode)
+            response_text = (str(ans["answer"]) + " " + " ".join(str(c["excerpt"]) for c in ans["citations"])).lower()  # type: ignore[union-attr]
+            if keyword and keyword in response_text:
+                item_leaks += 1
+            leaks += item_leaks
+            row.update({"leaks": item_leaks, "passed": item_leaks == 0})
+            rows.append(row)
+            continue
+
+        leaks += item_leaks
+        hit_count = len(expected.intersection(retrieved))
+        recall = hit_count / len(expected)
+        recalls.append(recall)
+        by_type.setdefault(qtype, []).append(recall)
+        precisions.append(hit_count / len(retrieved) if retrieved else 0.0)
+        mrrs.append(next((1.0 / r for r, cid in enumerate(retrieved, start=1) if cid in expected), 0.0))
+
+        ans = index.answer(query=str(item["question"]), role=role, top_k=k, mode=mode)
+        cited = " ".join(str(c["excerpt"]).lower() for c in ans["citations"])  # type: ignore[union-attr]
+        ok = bool(ans["citations"]) and (not keyword or (keyword in str(ans["answer"]).lower() and keyword in cited))
+        grounded.append(1.0 if ok else 0.0)
+        row.update({"expected": sorted(expected), "recall": recall, "leaks": item_leaks, "passed": recall == 1.0})
+        rows.append(row)
+
+    def mean(values: list[float]) -> float:
+        return round(sum(values) / len(values), 4) if values else 0.0
+
+    summary: dict[str, float] = {
+        "samples": float(len(items)),
+        "answerable": float(len(recalls)),
+        "recall_at_k": mean(recalls),
+        "context_precision": mean(precisions),
+        "mrr": mean(mrrs),
+        "faithfulness": mean(grounded),
+        "rbac_leaks": float(leaks),
+    }
+    for qtype, values in sorted(by_type.items()):
+        summary[f"recall_{qtype}"] = mean(values)
+    return summary, rows
+
+
 def evaluate_golden_dataset(
     index: HybridRAGIndex,
     dataset_path: Path,
     k: int = 3,
     mode: str = "hybrid",
 ) -> dict[str, float]:
-    """Compute Recall@k, MRR, and RBAC leak count against golden_dataset.json."""
-    items = json.loads(dataset_path.read_text(encoding="utf-8"))
-    recalls: list[float] = []
-    mrrs: list[float] = []
-    precisions: list[float] = []
-    faithfulness_scores: list[float] = []
-    leaks = 0
-
-    for item in items:
-        expected = set(item["expected_chunk_ids"])
-        hits = index.search(query=item["question"], role=item["role"], top_k=k, mode=mode)
-        retrieved_ids = [chunk.chunk_id for chunk, _ in hits]
-        for chunk, _ in hits:
-            if item["role"] not in chunk.allowed_roles:
-                leaks += 1
-        hit_count = len(expected.intersection(retrieved_ids))
-        recalls.append(hit_count / max(1, len(expected)))
-        precisions.append(hit_count / max(1, len(retrieved_ids)))
-
-        ans = index.answer(query=item["question"], role=item["role"], top_k=max(k, 1), mode=mode)
-        ans_text = str(ans["answer"])
-        expected_kw = str(item.get("expected_keyword", "")).lower()
-        cited_text = " ".join(str(c["excerpt"]).lower() for c in ans["citations"])  # type: ignore[index]
-        grounded = bool(ans["citations"]) and (not expected_kw or (expected_kw in ans_text.lower() and expected_kw in cited_text))
-        faithfulness_scores.append(1.0 if grounded else 0.0)
-
-        rr = 0.0
-        for rank, cid in enumerate(retrieved_ids, start=1):
-            if cid in expected:
-                rr = 1.0 / rank
-                break
-        mrrs.append(rr)
-
-    # Explicit cross-role leak probe: public user asking finance/engineering secrets
-    for probe_q in ["FIN-Q4-ACC-99", "ROTATE-CHK-2026"]:
-        probe_hits = index.search(query=probe_q, role="public", top_k=k, mode=mode)
-        for chunk, _ in probe_hits:
-            if "public" not in chunk.allowed_roles:
-                leaks += 1
-
-    n = max(1, len(items))
-    return {
-        "samples": float(len(items)),
-        "recall_at_k": round(sum(recalls) / n, 4),
-        "context_precision": round(sum(precisions) / n, 4),
-        "mrr": round(sum(mrrs) / n, 4),
-        "faithfulness": round(sum(faithfulness_scores) / n, 4),
-        "rbac_leaks": float(leaks),
-    }
+    """Compute Recall@k, precision, MRR, grounding and RBAC leaks for one retrieval mode."""
+    summary, _ = evaluate_items(index, load_golden_dataset(dataset_path), k=k, mode=mode)
+    return summary
 
 
-def create_rag_app(chunks: Iterable[DocumentChunk] | None = None) -> FastAPI:
-    index = HybridRAGIndex(list(chunks) if chunks is not None else default_corpus())
+def _embedder_from_env() -> Embedder | None:
+    if os.getenv("RAG_EMBEDDER", "tfidf").lower() != "sentence-transformers":
+        return None
+    return load_sentence_transformer(os.getenv("RAG_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"))
+
+
+def create_rag_app(chunks: Iterable[DocumentChunk] | None = None, embedder: Embedder | None = None) -> FastAPI:
+    index = HybridRAGIndex(
+        list(chunks) if chunks is not None else default_corpus(),
+        embedder=embedder if embedder is not None else _embedder_from_env(),
+    )
     dataset_path = Path(__file__).resolve().parent / "golden_dataset.json"
-    app = FastAPI(title="Project 1 - RBAC Hybrid RAG Assistant", version="0.1.0")
+    app = FastAPI(title="RBAC Hybrid RAG Assistant", version="0.2.0")
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/stats")
-    def stats() -> dict[str, int]:
-        return {"chunks": len(index.chunks)}
+    def stats() -> dict[str, object]:
+        roles = sorted({r for c in index.chunks for r in c.allowed_roles})
+        return {
+            "chunks": len(index.chunks),
+            "documents": len({c.doc_id for c in index.chunks}),
+            "roles": roles,
+            "vector_backend": index.vector_backend,
+            "llm": "live" if llm.load_config() else "off (extractive answers)",
+        }
 
     @app.post("/ingest")
     def ingest_doc(req: IngestDocumentRequest) -> dict[str, object]:
-        parts = chunk_text(req.content)
+        if any(c.doc_id == req.doc_id for c in index.chunks):
+            raise HTTPException(status_code=409, detail=f"doc_id '{req.doc_id}' already exists")
         new_chunks = [
             DocumentChunk(
-                chunk_id=f"{req.doc_id}#{len(index.chunks) + i}",
+                chunk_id=f"{req.doc_id}#{i}",
                 doc_id=req.doc_id,
                 title=req.title,
                 text=part,
                 allowed_roles=tuple(req.allowed_roles),
             )
-            for i, part in enumerate(parts)
+            for i, part in enumerate(chunk_text(req.content))
         ]
-        index.__init__(index.chunks + new_chunks)
+        index.add_chunks(new_chunks)
         return {"ingested_chunks": len(new_chunks), "total_chunks": len(index.chunks)}
 
     @app.get("/evaluate")
-    def evaluate_rag(k: int = 1) -> dict[str, dict[str, float]]:
+    def evaluate_rag(k: int = Query(default=1, ge=1, le=10)) -> dict[str, dict[str, float]]:
+        items = load_golden_dataset(dataset_path)
+        results = {mode: evaluate_items(index, items, k=k, mode=mode)[0] for mode in RETRIEVAL_MODES}
         return {
-            "before_vector_only": evaluate_golden_dataset(index, dataset_path, k=k, mode="vector"),
-            "after_hybrid_rrf": evaluate_golden_dataset(index, dataset_path, k=k, mode="hybrid"),
+            "before_vector_only": results["vector"],
+            "bm25_only": results["bm25"],
+            "after_hybrid_rrf": results["hybrid"],
         }
 
     @app.post("/query")
     def query_rag(req: QueryRequest) -> dict[str, object]:
-        if req.mode not in {"vector", "hybrid"}:
-            raise HTTPException(status_code=400, detail="mode must be 'vector' or 'hybrid'")
+        if req.mode not in RETRIEVAL_MODES:
+            raise HTTPException(status_code=400, detail=f"mode must be one of {list(RETRIEVAL_MODES)}")
         return index.answer(query=req.query, role=req.role, top_k=req.top_k, mode=req.mode)
 
     @app.get("/", response_class=HTMLResponse)

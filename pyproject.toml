@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rag-assistant-golden-dataset"
-version = "0.1.0"
-description = "Open-source Hybrid RAG Assistant with Pre-Retrieval RBAC and Golden Dataset Recall@k Evaluation"
+version = "0.2.0"
+description = "Hybrid RAG assistant with pre-retrieval RBAC and golden-dataset Recall@k evaluation"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -13,8 +13,20 @@ authors = [{ name = "Kushagra Gupta" }]
 dependencies = ["fastapi>=0.115.0", "uvicorn>=0.34.0", "pydantic>=2.10.0"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0.0", "httpx>=0.28.0"]
+dev = ["pytest>=8.0.0", "httpx>=0.28.0", "ruff>=0.8.0"]
+dense = ["sentence-transformers>=3.0.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["src/portfolio_ui.py", "src/portfolio_theme.py", "src/ui_pages.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/rag_engine.py" = ["E501"]  # long sample-document strings in default_corpus()

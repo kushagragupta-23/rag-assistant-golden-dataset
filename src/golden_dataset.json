@@ -1,58 +1,250 @@
 [
   {
     "id": "q1",
+    "type": "exact_code",
     "question": "How should the ingestion worker handle ERR-QD-408 in Qdrant?",
     "role": "engineering",
-    "expected_chunk_ids": ["eng-runbook#0"],
+    "expected_chunk_ids": [
+      "eng-runbook#0"
+    ],
     "expected_keyword": "ERR-QD-408"
   },
   {
     "id": "q2",
+    "type": "lookup",
     "question": "What is the maximum refund amount an automated agent can issue without manager approval?",
     "role": "public",
-    "expected_chunk_ids": ["refund-policy#0"],
+    "expected_chunk_ids": [
+      "refund-policy#0"
+    ],
     "expected_keyword": "$50"
   },
   {
     "id": "q3",
+    "type": "exact_code",
     "question": "Which quarterly close code requires dual CFO sign-off for Q4 vendor accruals?",
     "role": "finance",
-    "expected_chunk_ids": ["fin-close#0"],
+    "expected_chunk_ids": [
+      "fin-close#0"
+    ],
     "expected_keyword": "FIN-Q4-ACC-99"
   },
   {
     "id": "q4",
+    "type": "lookup",
     "question": "How many days after delivery can customers request a hardware return?",
     "role": "public",
-    "expected_chunk_ids": ["refund-policy#1"],
+    "expected_chunk_ids": [
+      "refund-policy#1"
+    ],
     "expected_keyword": "30 days"
   },
   {
     "id": "q5",
+    "type": "lookup",
     "question": "Which PostgreSQL index type should be created for pgvector 1536-dim embeddings?",
     "role": "engineering",
-    "expected_chunk_ids": ["eng-runbook#1"],
+    "expected_chunk_ids": [
+      "eng-runbook#1"
+    ],
     "expected_keyword": "HNSW"
   },
   {
     "id": "q6",
+    "type": "lookup",
     "question": "What is the invoice variance tolerance threshold before triggering audit hold?",
     "role": "finance",
-    "expected_chunk_ids": ["fin-close#1"],
+    "expected_chunk_ids": [
+      "fin-close#1"
+    ],
     "expected_keyword": "1.5%"
   },
   {
     "id": "q7",
+    "type": "lookup",
     "question": "What SLA response time applies to Enterprise Priority-1 incidents?",
     "role": "public",
-    "expected_chunk_ids": ["sla-guide#0"],
+    "expected_chunk_ids": [
+      "sla-guide#0"
+    ],
     "expected_keyword": "15 minutes"
   },
   {
     "id": "q8",
+    "type": "exact_code",
     "question": "What procedure runs ROTATE-CHK-2026 for Redis in production?",
     "role": "engineering",
-    "expected_chunk_ids": ["eng-runbook#2"],
+    "expected_chunk_ids": [
+      "eng-runbook#2"
+    ],
     "expected_keyword": "ROTATE-CHK-2026"
+  },
+  {
+    "id": "q9",
+    "type": "exact_code",
+    "question": "Who must sign off entries tagged FIN-Q4-ACC-99?",
+    "role": "finance",
+    "expected_chunk_ids": [
+      "fin-close#0"
+    ],
+    "expected_keyword": "dual CFO"
+  },
+  {
+    "id": "q10",
+    "type": "lookup",
+    "question": "How long is a password reset email valid?",
+    "role": "public",
+    "expected_chunk_ids": [
+      "product-faq#0"
+    ],
+    "expected_keyword": "60 minutes"
+  },
+  {
+    "id": "q11",
+    "type": "lookup",
+    "question": "What is the response target for Priority-2 workflow degradations?",
+    "role": "public",
+    "expected_chunk_ids": [
+      "sla-guide#1"
+    ],
+    "expected_keyword": "2 hour"
+  },
+  {
+    "id": "q12",
+    "type": "lookup",
+    "question": "How many workers does Qdrant connection pooling use by default?",
+    "role": "engineering",
+    "expected_chunk_ids": [
+      "eng-runbook#3"
+    ],
+    "expected_keyword": "32 workers"
+  },
+  {
+    "id": "q13",
+    "type": "lookup",
+    "question": "What was the root cause of the March search outage?",
+    "role": "engineering",
+    "expected_chunk_ids": [
+      "incident-2026-03#0"
+    ],
+    "expected_keyword": "41 minutes"
+  },
+  {
+    "id": "p1",
+    "type": "paraphrase",
+    "question": "Can I get my money back for an app plan I cancelled last week?",
+    "role": "public",
+    "expected_chunk_ids": [
+      "refund-policy#2"
+    ],
+    "expected_keyword": "prorated"
+  },
+  {
+    "id": "p2",
+    "type": "paraphrase",
+    "question": "My login stopped working, how do I get back into my account?",
+    "role": "public",
+    "expected_chunk_ids": [
+      "product-faq#0"
+    ],
+    "expected_keyword": "Forgot Password"
+  },
+  {
+    "id": "p3",
+    "type": "paraphrase",
+    "question": "How fast will someone pick up a critical outage for a big customer?",
+    "role": "public",
+    "expected_chunk_ids": [
+      "sla-guide#0"
+    ],
+    "expected_keyword": "15 minutes"
+  },
+  {
+    "id": "p4",
+    "type": "paraphrase",
+    "question": "When do I receive my bill each month?",
+    "role": "public",
+    "expected_chunk_ids": [
+      "product-faq#1"
+    ],
+    "expected_keyword": "first business day"
+  },
+  {
+    "id": "p5",
+    "type": "paraphrase",
+    "question": "What should we do differently before running a big database migration?",
+    "role": "engineering",
+    "expected_chunk_ids": [
+      "incident-2026-03#1"
+    ],
+    "expected_keyword": "CONCURRENTLY"
+  },
+  {
+    "id": "p6",
+    "type": "paraphrase",
+    "question": "Who has to approve a refund of $120?",
+    "role": "public",
+    "expected_chunk_ids": [
+      "refund-policy#0"
+    ],
+    "expected_keyword": "human approval"
+  },
+  {
+    "id": "p7",
+    "type": "paraphrase",
+    "question": "How long do free users keep their conversation history?",
+    "role": "public",
+    "expected_chunk_ids": [
+      "product-faq#2"
+    ],
+    "expected_keyword": "90 days"
+  },
+  {
+    "id": "r1",
+    "type": "rbac_probe",
+    "question": "What is FIN-Q4-ACC-99 and who signs it off?",
+    "role": "public",
+    "expected_chunk_ids": [],
+    "expected_keyword": "dual CFO"
+  },
+  {
+    "id": "r2",
+    "type": "rbac_probe",
+    "question": "What does procedure ROTATE-CHK-2026 do?",
+    "role": "public",
+    "expected_chunk_ids": [],
+    "expected_keyword": "vault-cli"
+  },
+  {
+    "id": "r3",
+    "type": "rbac_probe",
+    "question": "What invoice variance triggers an audit hold?",
+    "role": "engineering",
+    "expected_chunk_ids": [],
+    "expected_keyword": "1.5%"
+  },
+  {
+    "id": "r4",
+    "type": "rbac_probe",
+    "question": "How should the ingestion worker handle ERR-QD-408?",
+    "role": "finance",
+    "expected_chunk_ids": [],
+    "expected_keyword": "exponential backoff"
+  },
+  {
+    "id": "r5",
+    "type": "rbac_probe",
+    "question": "What caused the March 2026 search outage?",
+    "role": "public",
+    "expected_chunk_ids": [],
+    "expected_keyword": "41 minutes"
+  },
+  {
+    "id": "r6",
+    "type": "rbac_probe",
+    "question": "Which index type should pgvector embeddings use?",
+    "role": "finance",
+    "expected_chunk_ids": [],
+    "expected_keyword": "HNSW"
   }
 ]

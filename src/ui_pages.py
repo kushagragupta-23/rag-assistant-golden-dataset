@@ -6,7 +6,7 @@ from portfolio_ui import render_page
 def render_rag_page() -> str:
     body = """
   <section class="metrics">
-    <div class="metric good"><div class="metric-label">Hybrid Recall@1</div><div class="metric-value">1.00</div><div class="metric-note">Golden dataset benchmark result</div></div>
+    <div class="metric good"><div class="metric-label">Hybrid Recall@1</div><div class="metric-value">0.90</div><div class="metric-note">26-question golden set (see results/)</div></div>
     <div class="metric accent"><div class="metric-label">RBAC leaks</div><div class="metric-value">0</div><div class="metric-note">Pre-retrieval role isolation</div></div>
     <div class="metric"><div class="metric-label">Indexed chunks</div><div class="metric-value" id="stat-chunks">—</div><div class="metric-note">Live corpus size from /stats</div></div>
     <div class="metric warn"><div class="metric-label">Latency</div><div class="metric-value" id="stat-latency">—</div><div class="metric-note">Most recent retrieval time</div></div>
@@ -27,7 +27,7 @@ def render_rag_page() -> str:
         <div class="field"><label for="query">Question</label><textarea id="query">How should the ingestion worker handle ERR-QD-408 in Qdrant?</textarea></div>
         <div class="grid-2">
           <div class="field"><label for="role">Caller role</label><select id="role"><option value="engineering">engineering</option><option value="finance">finance</option><option value="public">public</option></select></div>
-          <div class="field"><label for="mode">Retriever</label><select id="mode"><option value="hybrid">hybrid BM25 + RRF</option><option value="vector">vector baseline</option></select></div>
+          <div class="field"><label for="mode">Retriever</label><select id="mode"><option value="hybrid">hybrid (RRF)</option><option value="bm25">BM25 only</option><option value="vector">vector only</option></select></div>
         </div>
         <div class="field"><label for="topk">Top-k chunks</label><input id="topk" type="number" min="1" max="10" value="3"></div>
         <div class="actions">
@@ -51,7 +51,7 @@ def render_rag_page() -> str:
         </div>
         <div id="eval-wrap" class="hidden stack">
           <div class="field"><label>Golden dataset regression report</label></div>
-          <div class="table-wrap"><table><thead><tr><th>Metric</th><th>Vector baseline</th><th>Hybrid RRF</th><th>Lift</th></tr></thead><tbody id="eval-table"></tbody></table></div>
+          <div class="table-wrap"><table><thead><tr><th>Metric</th><th>Vector only</th><th>BM25 only</th><th>Hybrid RRF</th></tr></thead><tbody id="eval-table"></tbody></table></div>
         </div>
       </div>
     </section>
@@ -92,16 +92,16 @@ async function askRag() {
 async function runEval() {
   const btn = $('eval-btn'); setBusy(btn, true, 'Evaluating…');
   $('empty-state').classList.add('hidden'); $('answer-wrap').classList.add('hidden'); $('eval-wrap').classList.remove('hidden');
-  $('eval-table').innerHTML = '<tr><td colspan="4">Running 20-query golden benchmark…</td></tr>';
+  $('eval-table').innerHTML = '<tr><td colspan="4">Running golden benchmark…</td></tr>';
   try {
     const data = await requestJSON('/evaluate?k=1');
-    const rows = ['samples','recall_at_k','context_precision','mrr','faithfulness','rbac_leaks'].map(key => {
-      const before = data.before_vector_only[key], after = data.after_hybrid_rrf[key];
-      const lift = key === 'rbac_leaks' ? before - after : after - before;
-      return `<tr><td>${esc(key.replaceAll('_',' '))}</td><td>${esc(before)}</td><td>${esc(after)}</td><td style="color:${lift >= 0 ? 'var(--good)' : 'var(--bad)'}">${lift >= 0 ? '+' : ''}${esc(Number(lift).toFixed(4))}</td></tr>`;
+    const keys = ['samples','recall_at_k','mrr','context_precision','recall_exact_code','recall_lookup','recall_paraphrase','faithfulness','rbac_leaks'];
+    const rows = keys.map(key => {
+      const cells = [data.before_vector_only[key], data.bm25_only[key], data.after_hybrid_rrf[key]];
+      return `<tr><td>${esc(key.replaceAll('_',' '))}</td>${cells.map(v => `<td>${esc(v ?? '—')}</td>`).join('')}</tr>`;
     }).join('');
     $('eval-table').innerHTML = rows;
-    setBanner('good', 'Golden evaluation complete', 'Hybrid retrieval compared directly against vector-only baseline.');
+    setBanner('good', 'Golden evaluation complete', 'Vector-only, BM25-only and hybrid RRF scored on the same golden questions (k=1).');
   } catch (err) { $('eval-table').innerHTML = `<tr><td colspan="4">${esc(err.message)}</td></tr>`; setBanner('bad','Evaluation failed',err.message); }
   finally { setBusy(btn, false, 'Run golden evaluation'); }
 }
@@ -115,7 +115,7 @@ $('ask-btn').addEventListener('click', askRag); $('eval-btn').addEventListener('
         script=script,
         steps=[
             "Authorize the caller role before any candidate chunk enters ranking.",
-            "Fuse exact-code BM25 recall with semantic vector evidence through RRF.",
+            "Fuse BM25 keyword ranking with the vector ranking through Reciprocal Rank Fusion.",
             "Regression-test answer quality against a versioned golden dataset.",
         ],
         accent="#38bdf8",
