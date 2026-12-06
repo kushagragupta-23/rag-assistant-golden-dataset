@@ -4,22 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rag-assistant-golden-dataset"
-version = "0.2.0"
-description = "Hybrid RAG assistant with pre-retrieval RBAC and golden-dataset Recall@k evaluation"
+version = "0.3.0"
+description = "Agentic hybrid RAG (BM25 + dense, Qdrant) with pre-retrieval RBAC and golden-dataset + SQuAD evaluation"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "Kushagra Gupta" }]
-dependencies = ["fastapi>=0.115.0", "uvicorn>=0.34.0", "pydantic>=2.10.0"]
+dependencies = ["fastapi>=0.115.0", "uvicorn>=0.34.0", "pydantic>=2.10.0", "numpy>=1.26"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0.0", "httpx>=0.28.0", "ruff>=0.8.0"]
-dense = ["sentence-transformers>=3.0.0"]
-demo = ["streamlit>=1.40.0"]
+dev = ["pytest>=8.0.0", "httpx>=0.28.0", "ruff>=0.8.0", "mypy>=1.13"]
+dense = ["onnxruntime>=1.18", "tokenizers>=0.19"]
+qdrant = ["qdrant-client>=1.12"]
+st = ["sentence-transformers>=3.0.0"]
+demo = ["streamlit>=1.40.0", "onnxruntime>=1.18", "tokenizers>=0.19"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+
+[tool.mypy]
+ignore_missing_imports = true
+files = ["src/rag_assistant"]
 
 [tool.ruff]
 line-length = 120
@@ -30,4 +36,8 @@ extend-exclude = ["src/portfolio_ui.py", "src/portfolio_theme.py", "src/ui_pages
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/rag_engine.py" = ["E501"]  # long sample-document strings in default_corpus()
+"src/rag_assistant/corpus.py" = ["E501"]  # long sample-document strings in default_corpus()
+"benchmarks/*.py" = ["E501"]  # report text
+
+[tool.setuptools.package-data]
+rag_assistant = ["data/*.json"]

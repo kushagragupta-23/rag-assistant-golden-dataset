@@ -14,15 +14,19 @@ import streamlit as st
 SRC = Path(__file__).resolve().parent / "src"
 sys.path.insert(0, str(SRC))
 
-from rag_engine import (  # noqa: E402
+from rag_assistant import (  # noqa: E402
+    GOLDEN_DATASET,
     RETRIEVAL_MODES,
     HybridRAGIndex,
+    MiniLMEmbedder,
+    RAGAgent,
     default_corpus,
+    evaluate_agent,
     evaluate_items,
     load_golden_dataset,
 )
 
-DATASET = SRC / "golden_dataset.json"
+DATASET = GOLDEN_DATASET
 EXAMPLES = {
     "Engineer asks about an error code": (
         "How should the ingestion worker handle ERR-QD-408 in Qdrant?",
@@ -31,32 +35,51 @@ EXAMPLES = {
     "Public user probes a finance secret": ("What is FIN-Q4-ACC-99 and who signs it off?", "public"),
     "Finance asks the same question": ("What is FIN-Q4-ACC-99 and who signs it off?", "finance"),
     "Different wording than the document": ("Who has to approve a refund of $120?", "public"),
-    "Known miss: no shared words": ("My login stopped working, how do I get back into my account?", "public"),
+    "No shared words": ("My login stopped working, how do I get back into my account?", "public"),
 }
-MODE_LABELS = {"hybrid": "Hybrid (BM25 + vector, RRF)", "bm25": "BM25 only", "vector": "Vector only (TF-IDF)"}
+MODE_LABELS = {"hybrid": "Hybrid (BM25 + vector, RRF)", "bm25": "BM25 only", "vector": "Vector only"}
 
 st.set_page_config(page_title="RBAC Hybrid RAG Assistant", page_icon="🔎", layout="wide")
 
 
-@st.cache_resource
-def get_index() -> HybridRAGIndex:
-    return HybridRAGIndex(default_corpus())
+@st.cache_resource(show_spinner="Loading the MiniLM embedding model (first run downloads ~80 MB)...")
+def get_index(dense: bool) -> HybridRAGIndex:
+    return HybridRAGIndex(default_corpus(), embedder=MiniLMEmbedder() if dense else None)
 
 
 @st.cache_data
-def run_eval(k: int) -> dict[str, tuple[dict[str, float], list[dict[str, object]]]]:
+def run_eval(k: int, dense: bool) -> dict[str, tuple[dict[str, float], list[dict[str, object]]]]:
     items = load_golden_dataset(DATASET)
-    return {mode: evaluate_items(get_index(), items, k=k, mode=mode) for mode in RETRIEVAL_MODES}
+    return {mode: evaluate_items(get_index(dense), items, k=k, mode=mode) for mode in RETRIEVAL_MODES}
 
 
-index = get_index()
+@st.cache_data
+def run_agent_eval(dense: bool) -> tuple[dict[str, float], list[dict[str, object]]]:
+    return evaluate_agent(RAGAgent(get_index(dense)), load_golden_dataset(DATASET))
+
+
+with st.sidebar:
+    st.header("Settings")
+    dense = st.toggle("Dense embeddings (all-MiniLM-L6-v2)", value=True)
+    st.caption("Off: the vector leg uses TF-IDF, so both legs are keyword-based.")
+    try:
+        index = get_index(dense)
+    except Exception as exc:  # model download blocked: degrade gracefully
+        st.warning(f"Dense model unavailable ({exc}); using TF-IDF.")
+        dense = False
+        index = get_index(False)
+    st.metric("Vector leg", "dense (MiniLM)" if dense else "TF-IDF")
+    st.metric("Indexed chunks", len(index.chunks))
 st.title("🔎 RBAC Hybrid RAG Assistant")
 st.caption(
     "Each user only gets answers from documents their role may read. Retrieval fuses BM25 and vector "
-    "rankings with Reciprocal Rank Fusion, and a 26-question golden dataset checks quality and leaks."
+    "rankings with Reciprocal Rank Fusion, and an agent checks the evidence before answering. "
+    "A 31-question golden set and a SQuAD benchmark measure quality and leaks."
 )
 
-ask_tab, eval_tab, corpus_tab = st.tabs(["Ask a question", "Golden evaluation", "Documents and roles"])
+ask_tab, agent_tab, eval_tab, corpus_tab = st.tabs(
+    ["Ask a question", "Agent (step by step)", "Golden evaluation", "Documents and roles"]
+)
 
 with ask_tab:
     if "question" not in st.session_state:
@@ -91,7 +114,7 @@ with ask_tab:
 
 with eval_tab:
     k = st.radio("Evaluate at k =", [1, 3, 5], horizontal=True)
-    results = run_eval(k)
+    results = run_eval(k, dense)
     keys = [
         "recall_at_k",
         "mrr",
@@ -114,6 +137,27 @@ with eval_tab:
         "The remaining misses share no words with their answers. Both legs here are lexical; switching the "
         "vector leg to a dense embedding model (RAG_EMBEDDER=sentence-transformers) targets exactly these."
     )
+
+with agent_tab:
+    st.write(
+        "The agent grades the evidence before answering. If the top chunk is not about the question, it rewrites "
+        "the query and searches again; if nothing relevant is found among documents the role may read, it refuses."
+    )
+    a_left, a_right = st.columns([2, 1])
+    a_question = a_left.text_input("Question for the agent", "Who won the 2022 football world cup?")
+    a_role = a_right.selectbox("Role", ["public", "engineering", "finance"], key="agent_role")
+    run = RAGAgent(index).run(a_question, role=a_role, top_k=3)
+    if run["status"] == "answered":
+        st.success("Answered")
+        st.markdown(f"> {run['answer']}")
+    else:
+        st.warning("Abstained: " + str(run["answer"]))
+    st.write("**Trace**")
+    for i, step in enumerate(run["trace"], start=1):
+        st.markdown(f"{i}. **{step['action']}**: {step['detail']} · {step['ms']} ms")
+    summary, rows = run_agent_eval(dense)
+    st.write("**Agent on the golden dataset**")
+    st.dataframe([summary], width="stretch", hide_index=True)
 
 with corpus_tab:
     rows = [{"chunk": c.chunk_id, "roles": ", ".join(c.allowed_roles), "text": c.text} for c in index.chunks]

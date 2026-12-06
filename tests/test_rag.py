@@ -4,27 +4,29 @@ from __future__ import annotations
 
 import io
 import json
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-import llm
 from hf_llm import hf_generate, rag_answer_with_llm
-from rag_engine import (
+from rag_assistant import (
+    GOLDEN_DATASET,
     RETRIEVAL_MODES,
     DocumentChunk,
     HybridRAGIndex,
+    RAGAgent,
     chunk_text,
-    create_rag_app,
     default_corpus,
+    evaluate_agent,
     evaluate_golden_dataset,
     evaluate_items,
+    llm,
     load_golden_dataset,
+    tokenize,
 )
+from rag_assistant.api import create_rag_app
 
-ROOT = Path(__file__).resolve().parent.parent
-DATASET = ROOT / "src" / "golden_dataset.json"
+DATASET = GOLDEN_DATASET
 
 # Regression gate: CI fails if retrieval quality drops below these floors.
 MIN_RECALL_AT_3 = 0.85
@@ -35,7 +37,7 @@ MIN_EXACT_CODE_RECALL_AT_1 = 1.0
 def _llm_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests offline and deterministic regardless of the developer's .env."""
     monkeypatch.setattr(llm, "_read_dotenv", lambda key: None)
-    for key in ("LLM_MODE", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY", "HF_TOKEN", "RAG_EMBEDDER"):
+    for key in ("LLM_MODE", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY", "HF_TOKEN", "RAG_EMBEDDER", "RAG_BACKEND"):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -49,8 +51,8 @@ def test_golden_dataset_is_well_formed() -> None:
     assert len({i["id"] for i in items}) == len(items)
     for item in items:
         assert set(item["expected_chunk_ids"]) <= chunk_ids, item["id"]
-        assert item["type"] in {"exact_code", "lookup", "paraphrase", "rbac_probe"}
-        assert (item["type"] == "rbac_probe") == (not item["expected_chunk_ids"])
+        assert item["type"] in {"exact_code", "lookup", "paraphrase", "rbac_probe", "out_of_scope"}
+        assert (item["type"] in {"rbac_probe", "out_of_scope"}) == (not item["expected_chunk_ids"])
 
 
 @pytest.mark.parametrize("mode", RETRIEVAL_MODES)
@@ -59,7 +61,7 @@ def test_no_rbac_leaks_in_any_mode(mode: str) -> None:
     for k in (1, 3, 5):
         summary, rows = evaluate_items(index, load_golden_dataset(DATASET), k=k, mode=mode)
         assert summary["rbac_leaks"] == 0.0
-        assert all(r["passed"] for r in rows if r["type"] == "rbac_probe")
+        assert all(r["passed"] for r in rows if r["type"] in {"rbac_probe", "out_of_scope"})
 
 
 def test_hybrid_retrieval_quality_gate() -> None:
@@ -84,6 +86,32 @@ def test_rrf_uses_standard_formula() -> None:
     assert [c.chunk_id for c, _ in hits] == ["a#0"]
     # Rank 1 in both the vector and BM25 lists: 2 / (60 + 1).
     assert hits[0][1] == pytest.approx(2 / 61, rel=1e-4)
+
+
+def _brute_force_bm25(index: HybridRAGIndex, query: str, i: int, k1: float = 1.5, b: float = 0.75) -> float:
+    """Textbook BM25 over a single document, computed without the inverted index."""
+    import math
+    from collections import Counter
+
+    docs = [Counter(tokenize(c.title + " " + c.text)) for c in index.chunks]
+    avg = sum(sum(d.values()) for d in docs) / len(docs)
+    score = 0.0
+    for term in set(tokenize(query)):
+        df = sum(1 for d in docs if term in d)
+        tf = docs[i].get(term, 0)
+        if tf:
+            idf = math.log(1 + (len(docs) - df + 0.5) / (df + 0.5))
+            score += idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * sum(docs[i].values()) / avg))
+    return score
+
+
+@pytest.mark.parametrize("query", ["refund approval", "ERR-QD-408 qdrant worker", "pgvector embeddings index", "zzz"])
+def test_inverted_index_matches_brute_force_bm25(query: str) -> None:
+    index = HybridRAGIndex(default_corpus())
+    everyone = set(range(len(index.chunks)))
+    fast = index.bm25_scores(tokenize(query), everyone)
+    for i in everyone:
+        assert fast.get(i, 0.0) == pytest.approx(_brute_force_bm25(index, query, i), abs=1e-9)
 
 
 def test_dense_embedder_can_be_plugged_in() -> None:
@@ -184,7 +212,9 @@ def test_api_endpoints() -> None:
     stats = client.get("/stats").json()
     assert stats["vector_backend"] == "tfidf" and stats["chunks"] == len(default_corpus())
     evaluation = client.get("/evaluate?k=3").json()
-    assert set(evaluation) == {"before_vector_only", "bm25_only", "after_hybrid_rrf"}
+    assert set(evaluation) == {"before_vector_only", "bm25_only", "after_hybrid_rrf", "agent"}
+    agent = client.post("/agent", json={"query": "Who won the 2022 football world cup?", "role": "public"}).json()
+    assert agent["status"] == "abstained" and agent["trace"]
     assert evaluation["after_hybrid_rrf"]["rbac_leaks"] == 0.0
     assert client.get("/evaluate?k=0").status_code == 422
     assert client.post("/query", json={"query": "refund", "mode": "magic"}).status_code == 400
@@ -215,3 +245,93 @@ def test_chunk_text_boundaries() -> None:
     assert chunk_text("Hello world.") == ["Hello world."]
     multi = "Paragraph one with some text.\n\nParagraph two with more details.\n\nParagraph three."
     assert len(chunk_text(multi, max_chars=40)) >= 2
+
+
+def test_llm_answer_citing_unretrieved_chunk_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+
+    def fake_urlopen(request, timeout):  # type: ignore[no-untyped-def]
+        body = {"choices": [{"message": {"content": "Rotate it with vault-cli [eng-runbook#2]"}}]}
+        return _FakeResponse(json.dumps(body).encode())
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake_urlopen)
+    result = HybridRAGIndex(default_corpus()).answer("refund approval limit", role="public")
+    assert result["generator"] == "extractive"
+    assert "vault-cli" not in result["answer"]
+
+
+# --- Agent ---------------------------------------------------------------------------
+
+
+def test_agent_answers_and_abstains_with_trace() -> None:
+    agent = RAGAgent(HybridRAGIndex(default_corpus()))
+    ok = agent.run("How should the ingestion worker handle ERR-QD-408?", role="engineering")
+    assert ok["status"] == "answered"
+    assert ok["citations"][0]["chunk_id"] == "eng-runbook#0"
+    assert [s["action"] for s in ok["trace"]] == ["retrieve", "grade", "answer"]
+
+    off_topic = agent.run("Who won the 2022 football world cup?", role="public")
+    assert off_topic["status"] == "abstained" and off_topic["citations"] == []
+    assert "rewrite" in [s["action"] for s in off_topic["trace"]]
+
+
+def test_agent_never_reveals_restricted_documents() -> None:
+    agent = RAGAgent(HybridRAGIndex(default_corpus()))
+    blocked = agent.run("What is FIN-Q4-ACC-99 and who signs it off?", role="public")
+    nothing = agent.run("What is the CEO's annual salary?", role="public")
+    assert blocked["status"] == nothing["status"] == "abstained"
+    assert blocked["answer"] == nothing["answer"]  # same message: existence is not leaked
+
+
+def test_agent_golden_gate() -> None:
+    summary, _ = evaluate_agent(RAGAgent(HybridRAGIndex(default_corpus())), load_golden_dataset(DATASET))
+    assert summary["abstention_recall"] == 1.0
+    assert summary["rbac_leaks"] == 0.0
+    assert summary["answer_accuracy"] >= 0.8
+
+
+def test_agent_uses_llm_rewrite_when_live(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_MODE", "live")
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    calls: list[str] = []
+
+    def fake_urlopen(request, timeout):  # type: ignore[no-untyped-def]
+        content = json.loads(request.data)["messages"][-1]["content"]
+        calls.append(content)
+        if content.startswith("Rewrite"):
+            reply = "forgot password reset"
+        elif content.startswith("Does"):
+            reply = "yes" if "Forgot Password" in content else "no"
+        else:
+            reply = "Use the Forgot Password link [product-faq#0]"
+        return _FakeResponse(json.dumps({"choices": [{"message": {"content": reply}}]}).encode())
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake_urlopen)
+    result = RAGAgent(HybridRAGIndex(default_corpus())).run("My login stopped working, what now?", role="public")
+    assert any(c.startswith("Rewrite") for c in calls)
+    assert result["status"] == "answered"
+    assert result["citations"][0]["chunk_id"] == "product-faq#0"
+
+
+# --- Vector database backend ---------------------------------------------------------
+
+
+def _toy_embedder(texts: list[str]) -> list[list[float]]:
+    vocab = ["refund", "password", "qdrant", "invoice", "cfo", "incident", "sla", "pgvector"]
+    return [[1.0 if w in t.lower() else 0.0 for w in vocab] + [0.1] for t in texts]
+
+
+def test_qdrant_backend_hybrid_with_rbac_filter() -> None:
+    pytest.importorskip("qdrant_client")
+    from rag_assistant.vectorstore import QdrantHybridIndex
+
+    index = QdrantHybridIndex(default_corpus(), embedder=_toy_embedder)
+    assert index.search("ERR-QD-408", role="engineering", top_k=1, mode="bm25")[0][0].chunk_id == "eng-runbook#0"
+    hits = index.search("Who must approve a refund above $50?", role="public", top_k=3, mode="hybrid")
+    assert "refund-policy#0" in [c.chunk_id for c, _ in hits]
+    for mode in RETRIEVAL_MODES:
+        public_hits = index.search("FIN-Q4-ACC-99 CFO sign-off", role="public", top_k=10, mode=mode)
+        assert all("public" in c.allowed_roles for c, _ in public_hits)
+    summary, _ = evaluate_items(index, load_golden_dataset(DATASET), k=3, mode="bm25")
+    assert summary["rbac_leaks"] == 0.0 and summary["recall_exact_code"] == 1.0

@@ -6,7 +6,7 @@ WORKDIR /app
 COPY --chown=user:user pyproject.toml README.md LICENSE ./
 COPY --chown=user:user src ./src
 
-RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir .
+RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir ".[dense]"
 
 USER user
 ENV HOME=/home/user \

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -82,18 +83,17 @@ def build_messages(query: str, passages: list[tuple[str, str]]) -> list[dict[str
     ]
 
 
-def generate(query: str, passages: list[tuple[str, str]], config: LLMConfig | None = None) -> str | None:
-    """Generate a cited answer, or ``None`` if no backend is configured or the call fails."""
+def complete(prompt: str, config: LLMConfig | None = None, max_tokens: int = 64) -> str | None:
+    """Plain single-turn completion (used by the agent to rewrite queries)."""
     config = config or load_config()
-    if config is None or not passages:
+    if config is None:
         return None
+    return _chat(config, [{"role": "user", "content": prompt}], max_tokens)
+
+
+def _chat(config: LLMConfig, messages: list[dict[str, str]], max_tokens: int) -> str | None:
     payload = json.dumps(
-        {
-            "model": config.model,
-            "temperature": 0.0,
-            "max_tokens": 256,
-            "messages": build_messages(query, passages),
-        }
+        {"model": config.model, "temperature": 0.0, "max_tokens": max_tokens, "messages": messages}
     ).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if config.api_key:
@@ -108,3 +108,20 @@ def generate(query: str, passages: list[tuple[str, str]], config: LLMConfig | No
         return text or None
     except (urllib.error.URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError):
         return None
+
+
+def generate(query: str, passages: list[tuple[str, str]], config: LLMConfig | None = None) -> str | None:
+    """Generate a cited answer, or ``None`` if no backend is configured or the call fails."""
+    config = config or load_config()
+    if config is None or not passages:
+        return None
+    return _chat(config, build_messages(query, passages), max_tokens=256)
+
+
+CITATION_RE = re.compile(r"\[([^\[\]\s]+#\d+)\]")
+
+
+def citations_valid(answer: str, retrieved_ids: set[str]) -> bool:
+    """True when the answer cites at least one chunk and every cited id was retrieved."""
+    cited = set(CITATION_RE.findall(answer))
+    return bool(cited) and cited <= retrieved_ids

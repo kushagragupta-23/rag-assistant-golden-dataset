@@ -1,4 +1,7 @@
-# Used by Streamlit Community Cloud (streamlit_app.py). For local development use: pip install -e ".[dev]"
+# Used by Streamlit Community Cloud (streamlit_app.py). For local development use: pip install -e ".[dev,dense,qdrant]"
 fastapi>=0.115.0
 pydantic>=2.10.0
+numpy>=1.26
+onnxruntime>=1.18
+tokenizers>=0.19
 streamlit>=1.40.0

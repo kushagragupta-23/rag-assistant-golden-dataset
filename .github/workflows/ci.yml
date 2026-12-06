@@ -21,16 +21,34 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[dev,qdrant]"
       - name: Lint
-        run: ruff check src tests streamlit_app.py
-      - name: Tests (includes the golden-dataset regression gate)
+        run: ruff check src tests benchmarks streamlit_app.py
+      - name: Type check
+        run: mypy
+      - name: Tests (includes golden-dataset and agent regression gates)
         run: pytest -v
-      - name: Evaluation report
-        run: python src/evaluate_recall.py --report results/eval_report.md
-      - name: Upload evaluation report
-        if: matrix.python-version == '3.12'
-        uses: actions/upload-artifact@v4
+
+  dense-eval:
+    # Real embeddings: downloads all-MiniLM-L6-v2 (ONNX, ~80 MB) and evaluates the dense + hybrid retrievers.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          name: eval-report
-          path: results/eval_report.md
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/rag-assistant
+          key: minilm-onnx-v1
+      - name: Install
+        run: pip install -e ".[dense]"
+      - name: Evaluate (TF-IDF and dense)
+        run: |
+          python src/evaluate_recall.py --report results/eval_report.md
+          RAG_EMBEDDER=minilm python src/evaluate_recall.py --report results/eval_report_dense.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eval-reports
+          path: results/eval_report*.md

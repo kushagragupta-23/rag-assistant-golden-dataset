@@ -7,7 +7,7 @@ endpoint is retired) and return a readable fallback string when no token is set.
 
 from __future__ import annotations
 
-from llm import DEFAULT_HF_MODEL, HF_ROUTER_URL, LLMConfig, _env, generate
+from rag_assistant.llm import DEFAULT_HF_MODEL, HF_ROUTER_URL, LLMConfig, _env, generate
 
 
 def _hf_config() -> LLMConfig | None:
