@@ -1,14 +1,3 @@
----
-title: RAG Assistant With Golden Dataset & RBAC
-emoji: 🔎
-colorFrom: blue
-colorTo: indigo
-sdk: docker
-app_port: 7860
-license: mit
-pinned: false
----
-
 <div align="center">
 
 # 🔎 RBAC Hybrid RAG Assistant
@@ -20,10 +9,11 @@ pinned: false
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3b82f6.svg?logo=python&logoColor=white)](https://python.org)
 [![Qdrant](https://img.shields.io/badge/Vector%20DB-Qdrant-dc244c.svg)](https://qdrant.tech)
 
-[Results](docs/RESULTS.md) · [Interview guide](docs/INTERVIEW_GUIDE.md) · [Hosting & API](docs/DEPLOY_AND_API.md)
+**[Demo](#demo)** · **[Results](#results)** · **[How it works](#how-it-works)** · **[Quick start](#quick-start)** · **[Interview Q&A](#interview-corner)** · [Full results](docs/RESULTS.md) · [Hosting & API](docs/DEPLOY_AND_API.md)
 
 </div>
 
+<a id="demo"></a>
 <p align="center"><img src="assets/demo-walkthrough.gif" alt="Demo: a finance user gets a cited answer, a public user asking the same question is refused, and an off-topic question is refused" width="900"></p>
 
 ## In 30 seconds
@@ -33,7 +23,10 @@ pinned: false
 - **Proof.** Tested on **10,570 real questions over 20,963 Wikipedia paragraphs** (SQuAD) and a 31-question hand-written test set that runs on every commit.
 - **Honest result.** Combined search finds the right paragraph in the top 10 **94% of the time** with **zero access-control leaks**. Plain keyword search still wins at ranking it *first*; that trade-off is explained, not hidden.
 
-## Headline numbers
+## Results
+
+![Recall on 10,570 SQuAD questions: hybrid search finds the right paragraph in the top 10 for 94% of questions; BM25 ranks it first most often](assets/results.png)
+
 
 | | Result |
 |---|---|
@@ -97,6 +90,27 @@ flowchart LR
 
 The same search runs on two storage engines: a fast in-memory index (NumPy) and the **Qdrant** vector database (role filter applied inside the database query).
 
+## Quick start
+
+```bash
+git clone https://github.com/kushagragupta-23/rag-assistant-golden-dataset && cd rag-assistant-golden-dataset
+pip install -e ".[dev,dense,qdrant]"
+make demo        # opens the Streamlit app in your browser
+```
+
+<details>
+<summary><b>More commands: tests, evaluation, benchmark, API</b></summary>
+
+```bash
+make test         # 26 automated tests
+make eval-dense   # score the 31-question golden set
+make bench        # full SQuAD benchmark (first run ~10 min, then cached)
+make run          # FastAPI website + API at http://localhost:8000
+```
+</details>
+
+Live demo: deploy free on Streamlit Community Cloud in two minutes ([steps](docs/DEPLOY_AND_API.md)).
+
 ## Interview corner
 
 <details><summary><b>Why filter by role before searching, not after?</b></summary>
@@ -121,27 +135,11 @@ Keyword search still ranks the right paragraph first more often (0.737 vs 0.698)
 
 More questions and a 60-second pitch: **[docs/INTERVIEW_GUIDE.md](docs/INTERVIEW_GUIDE.md)**.
 
-## Run it
-
-```bash
-git clone https://github.com/kushagragupta-23/rag-assistant-golden-dataset
-cd rag-assistant-golden-dataset
-pip install -e ".[dev,dense,qdrant]"
-
-make demo         # Streamlit app in your browser
-make test         # 26 automated tests
-make eval-dense   # score the 31-question golden set
-make bench        # full SQuAD benchmark (first run ~10 min, then cached)
-make run          # FastAPI website + API at http://localhost:8000
-```
-
-Live demo: deploy free on Streamlit Community Cloud in two minutes ([steps](docs/DEPLOY_AND_API.md)).
-
 ## Built with
 
 `Python` · `FastAPI` · `Qdrant` · `ONNX Runtime` · `all-MiniLM-L6-v2` · `BM25` · `Reciprocal Rank Fusion` · `NumPy` · `Streamlit` · `OpenAI-compatible LLM API` · `pytest` · `mypy` · `ruff` · `GitHub Actions` · `Docker`
 
-## What's next
+## Limitations and next steps
 
 A re-ranking model to win back first-place accuracy, measuring LLM answer faithfulness with a live model, and re-tuning the agent on each company's own documents. Details in the [interview guide](docs/INTERVIEW_GUIDE.md).
 
@@ -149,14 +147,10 @@ A re-ranking model to win back first-place accuracy, measuring LLM answer faithf
 
 MIT © [Kushagra Gupta](https://github.com/kushagragupta-23). SQuAD v1.1 is © Rajpurkar et al., CC BY-SA 4.0 (downloaded at benchmark time, not redistributed). all-MiniLM-L6-v2 is Apache-2.0.
 
-## Open-source portfolio data
+## More projects by Kushagra
 
-Part of Kushagra Gupta's six-repo AI engineering portfolio. Real-world open-source reference data lives at [kushagragupta1998/ai-portfolio-open-data](https://huggingface.co/datasets/kushagragupta1998/ai-portfolio-open-data), sourced from permissive upstream datasets including invoice extraction (CC-BY-4.0), customer-support tickets (MIT), and rag-mini-wikipedia (CC-BY-3.0).
-
-### Sibling projects
-- [Rag Assistant Golden Dataset](https://github.com/kushagragupta-23/rag-assistant-golden-dataset)
-- [Guardrailed Support Agent](https://github.com/kushagragupta-23/guardrailed-support-agent)
-- [Ai Automation Triage Workflow](https://github.com/kushagragupta-23/ai-automation-triage-workflow)
-- [Document Extraction Pipeline](https://github.com/kushagragupta-23/document-extraction-pipeline)
-- [Llm Eval Monitoring Dashboard](https://github.com/kushagragupta-23/llm-eval-monitoring-dashboard)
-- [Mcp Safari Device Agent](https://github.com/kushagragupta-23/mcp-safari-device-agent)
+| Project | What it shows |
+|---|---|
+| [RAG assistant with access control](https://github.com/kushagragupta-23/rag-assistant-golden-dataset) | Hybrid search (BM25 + embeddings), Qdrant, a corrective agent, 10,570-question benchmark |
+| [Contract risk redlining](https://github.com/kushagragupta-23/contract-risk-redlining-intelligence) | Clause classifier trained on 510 lawyer-labelled contracts (CUAD), honest F1 vs rules |
+| [AML fraud sentinel](https://github.com/kushagragupta-23/realtime-aml-fraud-sentinel) | Fraud models on 203,769 real Bitcoin transactions, time-based split, concept drift |
